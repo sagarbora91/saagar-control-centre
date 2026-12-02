@@ -64,7 +64,7 @@
     var WAL_KEY = 'saagar_storage_wal';   /* §13.1 synchronous native-LS journal */
     var MIGRATED_KEY = 'saagar_storage_migrated';  /* §13.3 one-way marker: DB is authoritative */
     var NATIVE_MIGRATED_KEY = 'saagar_native_store_migrated_v1';  /* fail closed instead of opening a stale legacy snapshot */
-    var LOG_KEY = 'saagar_sqlite_log';
+    var STORAGE_LOG_KEY = 'saagar_sqlite_log';
     var DAT02_KEY = 'saagar_dat02_acceptance_v1';
     var INTERNAL = { 'saagar_storage_wal': 1, 'saagar_storage_migrated': 1, 'saagar_native_store_migrated_v1': 1, 'saagar_sqlite_log': 1, 'saagar_dat02_acceptance_v1': 1 };
     var RecoveryPolicy = window.SaagarStorageRecoveryPolicy || null;
@@ -152,11 +152,58 @@
       }, function () { return null; });
     }
     var SAVE_DEBOUNCE = 6000;           /* whole-file export is heavy */
-    var BOOT_TIMEOUT_MS = 6000;         /* §13.6 hard timeout — generous so a SLOW device loads the real DB
-                                           before falling back (was 1800; the flag-ON audit found a slow-boot
-                                           stale-data race). Healthy devices boot ~0.3s, so this only raises the
-                                           worst-case splash, never the normal one. Test override below. */
-    try { if (typeof window !== 'undefined' && window.__BOOT_TIMEOUT_MS) BOOT_TIMEOUT_MS = window.__BOOT_TIMEOUT_MS; } catch (e) {}
+    var NATIVE_SAVE_DEBOUNCE = 250;     /* F1: native-incremental saves only the changed keys, so a small write is made durable in ~250 ms, not 6 s */
+    var NATIVE_SAVE_MAX_WAIT = 1500;    /* F1: a steady stream of writes can not push the save back beyond this */
+    var _saveFirstAt = 0, _persistFailed = false, _walForceFlush = false;
+    var BOOT_TIMEOUT_MS = 6000;         /* fast status/probe deadline */
+    var NATIVE_READ_MIN_TIMEOUT_MS = 120000;
+    var NATIVE_READ_MAX_TIMEOUT_MS = 300000;
+    var NATIVE_READ_ROW_BUDGET_MS = 25;
+    var NATIVE_READ_STALL_TIMEOUT_MS = 15000;
+    try {
+      if (typeof window !== 'undefined' && window.__BOOT_TIMEOUT_MS) BOOT_TIMEOUT_MS = Number(window.__BOOT_TIMEOUT_MS);
+      if (typeof window !== 'undefined' && window.__NATIVE_READ_TIMEOUT_MS) {
+        var nativeReadOverride = Number(window.__NATIVE_READ_TIMEOUT_MS);
+        if (Number.isFinite(nativeReadOverride) && nativeReadOverride > 0) {
+          NATIVE_READ_MIN_TIMEOUT_MS = nativeReadOverride;
+          NATIVE_READ_MAX_TIMEOUT_MS = nativeReadOverride;
+        }
+      }
+      if (typeof window !== 'undefined' && window.__NATIVE_READ_STALL_TIMEOUT_MS) {
+        var nativeStallOverride = Number(window.__NATIVE_READ_STALL_TIMEOUT_MS);
+        if (Number.isFinite(nativeStallOverride) && nativeStallOverride > 0) NATIVE_READ_STALL_TIMEOUT_MS = nativeStallOverride;
+      }
+    } catch (e) {}
+    function nativeReadTimeoutMs(rows) {
+      var count = Number(rows);
+      if (!Number.isFinite(count) || count < 0) count = 0;
+      return Math.min(NATIVE_READ_MAX_TIMEOUT_MS, Math.max(NATIVE_READ_MIN_TIMEOUT_MS, Math.ceil(count) * NATIVE_READ_ROW_BUDGET_MS));
+    }
+    function armBootTimer(delay) {
+      clearTimeout(_bootTimer);
+      _bootTimer = setTimeout(bootTimeoutFallback, delay);
+    }
+    function nativeReadCall(factory) {
+      return new Promise(function (resolve, reject) {
+        var settled = false;
+        var timer = setTimeout(function () {
+          if (settled) return;
+          settled = true;
+          reject(recoveryError('STORE_TIMEOUT'));
+        }, NATIVE_READ_STALL_TIMEOUT_MS);
+        Promise.resolve().then(factory).then(function (value) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(value);
+        }, function (error) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          reject(error);
+        });
+      });
+    }
     var WAL_BIG = 50000;                /* §13.1 'set' values larger than this are journaled as a pointer (forces a prompt persist) */
     var WAL_MAX = 512000;               /* §13.1 byte cap on the WAL JSON so it can never approach the native-LS quota */
 
@@ -178,7 +225,7 @@
     function dataDir() { return 'DATA'; }
 
     function log(m) {
-      try { var a = JSON.parse(nGet.call(ls, LOG_KEY) || '[]'); if (!Array.isArray(a)) a = []; a.unshift({ at: new Date().toISOString(), m: '[core] ' + String(m) }); if (a.length > 60) a = a.slice(0, 60); nSet.call(ls, LOG_KEY, JSON.stringify(a)); } catch (e) {}
+      try { var a = JSON.parse(nGet.call(ls, STORAGE_LOG_KEY) || '[]'); if (!Array.isArray(a)) a = []; a.unshift({ at: new Date().toISOString(), m: '[core] ' + String(m) }); if (a.length > 60) a = a.slice(0, 60); nSet.call(ls, STORAGE_LOG_KEY, JSON.stringify(a)); } catch (e) {}
       try { console.log('[storage-core] ' + m); } catch (e) {}
     }
 
@@ -380,16 +427,17 @@
              DB hits disk promptly. Only shift as an absolute last resort. */
           for (var di = 0; di < w.length && s.length > WAL_MAX; di++) { if (w[di] && w[di].op === 'set' && !w[di].big && w[di].v != null) { delete w[di].v; w[di].big = 1; s = JSON.stringify(w); } }
           while (s.length > WAL_MAX && w.length > 1) { w.shift(); s = JSON.stringify(w); }
-          _dirty = true; try { flush(); } catch (_) {}
+          _dirty = true; _walForceFlush = true;
         }
         nSet.call(ls, WAL_KEY, s);
       } catch (e) {
         /* quota or other failure: do NOT silently lose durability — escalate to a prompt persist */
-        _lastError = 'wal:' + ((e && e.message) || 'append'); try { _dirty = true; flush(); } catch (_) {}
+        _lastError = 'wal:' + ((e && e.message) || 'append'); _dirty = true; _walForceFlush = true;
       }
-      if (entry.big) { _dirty = true; try { flush(); } catch (_) {} }   /* big value: persist promptly so the pointer is quickly backed by the DB */
+      if (entry.big) { _dirty = true; _walForceFlush = true; }   /* big value: persist promptly so the pointer is quickly backed by the DB (F1: the flush now runs from takeForcedFlush() AFTER the caller has marked the key dirty; before, it ran first and its snapshot missed the new value, so the save slipped to the 6 s timer) */
       return entry.seq;
     }
+    function takeForcedFlush() { if (!_walForceFlush) return; _walForceFlush = false; try { flush(); } catch (_) {} }
     /* §13.1 race-free clear: keep only entries newer than the persisted snapshot. Returns # kept. */
     function clearWALThrough(through) {
       try {
@@ -427,7 +475,15 @@
       _persistPerf.push({ id: id, at: new Date().toISOString(), ok: ok === true, exportMs: Math.max(0, exportMs || 0), totalMs: Math.max(0, totalMs || 0) });
       if (_persistPerf.length > 40) _persistPerf = _persistPerf.slice(-40);
     }
-    function scheduleSave() { if (_resetting || _bulk) return; clearTimeout(_saveTimer); _saveTimer = setTimeout(function () { flush(); }, SAVE_DEBOUNCE); }
+    function scheduleSave() {
+      if (_resetting || _bulk) return;
+      var now = Date.now(), delay = SAVE_DEBOUNCE;
+      if (_nativeMode && !_persistFailed) {      /* F1: short debounce on the incremental path; a failing store falls back to the slow retry so it is not hammered */
+        if (!_saveFirstAt) _saveFirstAt = now;
+        delay = Math.max(0, Math.min(NATIVE_SAVE_DEBOUNCE, _saveFirstAt + NATIVE_SAVE_MAX_WAIT - now));
+      }
+      clearTimeout(_saveTimer); _saveTimer = setTimeout(function () { flush(); }, delay);
+    }
     function encodeNativeOp(snapshot, dek) {
       if (snapshot.type === 'remove') return sha256Hex(snapshot.key).then(function (keyId) { return { type: 'remove', keyId: keyId, seq: snapshot.seq }; });
       return encodeNativeRecord(snapshot.key, snapshot.value, dek).then(function (record) {
@@ -499,9 +555,10 @@
         var remaining = clearWALThrough(through);
         _dirty = remaining > 0 || nativeDirty.size > 0 || _nativeClearSeq > 0 || _nativeReplaceSeq > 0;
         _nativeRows = MEM.size;
-        _lastSavedAt = new Date().toISOString();
+        _lastSavedAt = new Date().toISOString(); _persistFailed = false;
         return true;
       }, function (e) {
+        _persistFailed = true;
         _lastError = (e && e.message) || 'native-persist';
         log('native incremental persist failed: ' + _lastError + ' - WAL kept');
         return false;
@@ -544,6 +601,7 @@
       return _persistP;
     }
     function flush() {
+      _saveFirstAt = 0;
       if (_bulk) return Promise.resolve(false);   /* §bulk: suspend all persistence until endBulk does the single durable write */
       if (db && dirtyKeys.size) { dirtyKeys.forEach(function (k) { try { var v = MEM.get(k); if (v !== undefined) { db.run('INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', [k, v]); } else { db.run('DELETE FROM kv WHERE k=?', [k]); } dirtyKeys.delete(k); } catch (e) { log('retry failed ' + k + ': ' + (e && e.message)); } }); }
       return persist();
@@ -564,11 +622,17 @@
       var samples = [];
       function oneSample() {
         return new Promise(function (resolve) {
-          window.requestAnimationFrame(function (frameStart) {
-            var beforeId = _persistCounter, totalStart = perfNow();
+          window.requestAnimationFrame(function () {
+            /* Some Android WebViews expose a requestAnimationFrame timestamp from
+               a different clock domain while their window/surface is being
+               replaced. DAT-02 must compare one monotonic clock throughout the
+               sample or a fast save can be reported with a multi-second frame
+               gap. */
+            var frameStart = perfNow(), beforeId = _persistCounter, totalStart = frameStart;
             _dirty = true;
             var save = flush();
-            window.requestAnimationFrame(function (frameEnd) {
+            window.requestAnimationFrame(function () {
+              var frameEnd = perfNow();
               Promise.resolve(save).then(function (ok) {
                 var perf = null;
                 for (var i = 0; i < _persistPerf.length; i++) if (_persistPerf[i].id > beforeId) { perf = _persistPerf[i]; break; }
@@ -629,8 +693,8 @@
       if (_bulk && _ready) { if (!MEM.has(k)) _keysCache = null; MEM.set(k, v); if (_nativeMode) { _seq++; markNativeDirty(k, _seq); } else kvUpsert(k, v); return; }   /* §bulk: MEM + in-memory DB only — no per-write WAL/flush; one durable persist at endBulk (seed/large restore) */
       var _isNew = !MEM.has(k);                         /* only a NEW key changes the key list */
       appendWAL('set', k, v);                          /* §13.1 synchronous journal FIRST */
-      if (_ready) { MEM.set(k, v); if (_isNew) _keysCache = null; kvUpsert(k, v); scheduleSave(); _notify(k, undefined, v); }
-      else { var r = nSet.call(ls, k, v); MEM.set(k, v); if (_isNew) _keysCache = null; return r; }   /* pre-ready: today's path + mirror */
+      if (_ready) { MEM.set(k, v); if (_isNew) _keysCache = null; kvUpsert(k, v); scheduleSave(); takeForcedFlush(); _notify(k, undefined, v); }
+      else { var r = nSet.call(ls, k, v); MEM.set(k, v); if (_isNew) _keysCache = null; takeForcedFlush(); return r; }   /* pre-ready: today's path + mirror */
     };
     SP.removeItem = function (k) {
       if (storageUnavailable()) throw blockedStorageError();
@@ -641,7 +705,7 @@
          the last-ditch catastrophic safety copy; if we never propagated deletes, a key the user deleted
          in C-mode could resurrect when ALL DB files are lost. Deletes only SHRINK native (sets stay
          MEM-only), so the 5 MB cap stays gone. */
-      if (_ready) { MEM.delete(k); _keysCache = null; kvDelete(k); try { nRemove.call(ls, k); } catch (e) {} scheduleSave(); _notify(k, undefined, null); }
+      if (_ready) { MEM.delete(k); _keysCache = null; kvDelete(k); try { nRemove.call(ls, k); } catch (e) {} scheduleSave(); takeForcedFlush(); _notify(k, undefined, null); }
       else { var r = nRemove.call(ls, k); MEM.delete(k); _keysCache = null; return r; }
     };
     SP.clear = function () {
@@ -704,30 +768,103 @@
       var inspected = inspectNativeStatus(status, true);
       if (!inspected.ok) return Promise.reject(recoveryError(inspected.code));
       var expected = inspected.rows, loaded = 0, after = '';
+      var MAX_NATIVE_RECORD_CHARS = 16 * 1024 * 1024;
+      var MAX_INLINE_NATIVE_RECORD_CHARS = 512 * 1024;
+      var RECORD_CHUNK_CHARS = 256 * 1024;
+      var DECRYPT_BATCH_SIZE = 8;
       _recovery.stage = 'native-read'; _recovery.expectedRows = expected; _recovery.loadedRows = 0;
       MEM.clear(); _keysCache = null; db = null; dirtyKeys.clear();
+      function finiteInteger(value) {
+        var number = Number(value);
+        return Number.isFinite(number) && number >= 0 && number <= 9007199254740991 && Math.floor(number) === number ? number : null;
+      }
       return getDEK(false).then(function (dek) {
         if (!dek) throw recoveryError('KEY_UNAVAILABLE');
+        function commitRecord(record) {
+          if (!INTERNAL[record.key]) MEM.set(record.key, record.value);
+          loaded++; _recovery.loadedRows = loaded;
+        }
+        function decodePageRows(rows) {
+          var at = 0;
+          function nextBatch() {
+            if (at >= rows.length) return Promise.resolve();
+            var batch = rows.slice(at, at + DECRYPT_BATCH_SIZE);
+            at += batch.length;
+            return Promise.all(batch.map(function (row) { return decodeNativeRecord(row, dek); })).then(function (records) {
+              records.forEach(commitRecord);
+              return nextBatch();
+            });
+          }
+          return nextBatch();
+        }
+        function readOversizedRecord(meta) {
+          var keyId = String(meta && meta.keyId || '');
+          var total = finiteInteger(meta && meta.chars);
+          var sequence = finiteInteger(meta && meta.seq);
+          if (!/^[a-f0-9]{64}$/.test(keyId) || keyId <= after || total === null || total <= MAX_INLINE_NATIVE_RECORD_CHARS || total > MAX_NATIVE_RECORD_CHARS || sequence === null || typeof plugin.readRecordChunk !== 'function') {
+            throw recoveryError('ROW_FORMAT_INVALID');
+          }
+          var offset = 0, chunks = [];
+          function nextChunk() {
+            return nativeReadCall(function () {
+              return plugin.readRecordChunk({ keyId: keyId, offset: offset, limit: RECORD_CHUNK_CHARS });
+            }).catch(function (error) {
+              throw recoveryError(recoveryCode(error, 'DB_READ_FAILED'));
+            }).then(function (part) {
+              if (!part || typeof part !== 'object' || String(part.keyId || '') !== keyId) throw recoveryError('PAGE_CURSOR_INVALID');
+              var partOffset = finiteInteger(part.offset);
+              var nextOffset = finiteInteger(part.nextOffset);
+              var partTotal = finiteInteger(part.totalChars);
+              var partSequence = finiteInteger(part.seq);
+              if (partOffset !== offset || partTotal !== total || partSequence !== sequence || nextOffset === null || nextOffset <= offset || nextOffset > total) {
+                throw recoveryError('PAGE_CURSOR_INVALID');
+              }
+              if (typeof part.chunk !== 'string' || part.chunk.length < 1 || part.chunk.length > RECORD_CHUNK_CHARS || nextOffset !== offset + part.chunk.length) {
+                throw recoveryError('ROW_FORMAT_INVALID');
+              }
+              var finished = nextOffset === total;
+              if (part.done !== finished) throw recoveryError('PAGE_CURSOR_INVALID');
+              chunks.push(part.chunk);
+              offset = nextOffset;
+              if (!finished) return nextChunk();
+              var payload = chunks.join('');
+              chunks.length = 0;
+              if (payload.length !== total) throw recoveryError('ROW_FORMAT_INVALID');
+              return decodeNativeRecord({ keyId: keyId, payload: payload, seq: sequence }, dek);
+            });
+          }
+          return nextChunk();
+        }
         function page() {
-          return Promise.resolve().then(function () {
+          return nativeReadCall(function () {
             return plugin.readPage({ afterKeyId: after, limit: 32, maxBytes: 2 * 1024 * 1024 });
           }).catch(function (error) {
             throw recoveryError(recoveryCode(error, 'DB_READ_FAILED'));
           }).then(function (result) {
-            var rows = result && Array.isArray(result.rows) ? result.rows : [];
-            var chain = Promise.resolve();
+            if (!result || typeof result !== 'object' || !Array.isArray(result.rows)) throw recoveryError('ROW_FORMAT_INVALID');
+            var rows = result.rows;
+            var pageCursor = after;
             rows.forEach(function (row) {
-              chain = chain.then(function () { return decodeNativeRecord(row, dek); }).then(function (record) {
-                if (!INTERNAL[record.key]) MEM.set(record.key, record.value);
-                loaded++; _recovery.loadedRows = loaded;
-              });
+              var keyId = String(row && row.keyId || '');
+              if (!/^[a-f0-9]{64}$/.test(keyId) || keyId <= pageCursor) throw recoveryError('PAGE_CURSOR_INVALID');
+              pageCursor = keyId;
             });
-            return chain.then(function () {
-              if (result && result.done === false) {
-                var next = String(result.afterKeyId || '');
-                if (!next || next === after) throw recoveryError('PAGE_CURSOR_INVALID');
-                after = next; return page();
+            if (result.oversized !== undefined && result.oversized !== null) {
+              if (rows.length !== 0 || result.done !== false || String(result.afterKeyId || '') !== after) throw recoveryError('PAGE_CURSOR_INVALID');
+              return readOversizedRecord(result.oversized).then(function (record) {
+                commitRecord(record);
+                after = String(result.oversized.keyId || '');
+                return page();
+              });
+            }
+            return decodePageRows(rows).then(function () {
+              var returnedCursor = String(result.afterKeyId || '');
+              if (result.done === false) {
+                if (!rows.length || returnedCursor !== pageCursor || returnedCursor <= after) throw recoveryError('PAGE_CURSOR_INVALID');
+                after = returnedCursor;
+                return page();
               }
+              if (result.done !== true || returnedCursor !== pageCursor) throw recoveryError('PAGE_CURSOR_INVALID');
             });
           });
         }
@@ -758,7 +895,11 @@
       }).then(function (result) {
         if (!result || result.migrated !== true || Number(result.rows) !== snapshots.length) throw new Error('Native migration verification did not complete');
         _nativeMode = true; _nativeRows = snapshots.length; try { if (db && db.close) db.close(); } catch (e) {} db = null; dirtyKeys.clear(); nativeDirty.clear(); _nativeClearSeq = 0; _nativeReplaceSeq = 0;
-        clearWALThrough(migrateSeq); _dirty = false; _lastSavedAt = new Date().toISOString(); _nativeBooting = false;
+        /* F2: the snapshot above was taken when the copy began. A write made while the copy ran (1-3 min with big data) went to MEM and the WAL only; clearing nativeDirty and _dirty here left it unsaved, so a force-stop lost it (a 1.7 MB job list is a WAL pointer, not recoverable). The WAL entries newer than migrateSeq name those keys and MEM holds their current values: mark them dirty so the first save after ready writes them. */
+        clearWALThrough(migrateSeq);
+        var lateWal = walRead();   /* walRead() never throws (it catches its own parse errors) */
+        for (var li = 0; li < lateWal.length; li++) { var le = lateWal[li]; if (!le || !(le.seq > migrateSeq)) continue; if (le.op === 'clear') { nativeDirty.clear(); _nativeClearSeq = le.seq; } else if (le.k != null) markNativeDirty(le.k, le.seq); }
+        _dirty = nativeDirty.size > 0 || _nativeClearSeq > 0; _lastSavedAt = new Date().toISOString(); _nativeBooting = false;
         try { nSet.call(ls, MIGRATED_KEY, '1'); nSet.call(ls, NATIVE_MIGRATED_KEY, '1'); } catch (e) {}
         log('migrated and verified ' + snapshots.length + ' records in native incremental SQLite');
         return true;
@@ -862,6 +1003,12 @@
       log('boot timeout - native-LS fallback (MEM already hydrated at Step 0)'); setReady();
     }
     function bootLegacy(migrationPlugin) {
+      /* Android 6's factory WebView (Chrome 44) has no WebAssembly. Calling the
+         wasm sql.js loader there both rejects and leaves an uncaught internal
+         promise behind. A Capacitor build takes the native-first path in boot()
+         below; browser-only previews retain native localStorage without ever
+         invoking the unsupported loader. */
+      if (typeof WebAssembly !== 'object') { _nativeBooting = false; log('WebAssembly absent - native-LS fallback'); setReady(); return Promise.resolve(false); }
       if (typeof initSqlJs !== 'function') { _nativeBooting = false; log('sql.js absent - native-LS fallback'); setReady(); return Promise.resolve(false); }
       return initSqlJs({ locateFile: function (f) { return f; } }).then(function (_SQL) {
         if (_ready) return;
@@ -897,7 +1044,7 @@
           _keysCache = null;                 /* MEM rebuilt by replayWAL + reconcile — drop any cached key list */
           if (lateHeal) log('late DB load after boot-timeout fallback — MEM healed from DB (was on native-LS fallback)');
           if (migrationPlugin && !lateHeal) {
-            return migrateToNative(migrationPlugin).then(function () { setReady(); return true; }, function (e) {
+            return migrateToNative(migrationPlugin).then(function () { setReady(); if (_dirty || nativeDirty.size || _nativeClearSeq) flush(); return true; }, function (e) {
               _nativeBooting = false; _lastError = (e && e.message) || 'native-migration';
               log('native migration failed (' + _lastError + ') - legacy persistence retained');
               setReady(); _dirty = true; return flush();
@@ -930,7 +1077,7 @@
     }
     function boot() {
       var attempt = ++_bootAttempt; _activeBootAttempt = attempt;
-      _bootTimer = setTimeout(bootTimeoutFallback, BOOT_TIMEOUT_MS);
+      armBootTimer(BOOT_TIMEOUT_MS);
       var plugin = nativeStorePlugin(), wasNative = nativeMarkerSet();
       _recovery.attempt = attempt; _recovery.nativeMarker = wasNative; _recovery.pluginPresent = !!plugin; _recovery.stage = 'native-status';
       if (!plugin) { if (wasNative) blockNativeStore('PLUGIN_MISSING', 'native-status'); else bootLegacy(null); return; }
@@ -945,6 +1092,7 @@
         var inspected = inspectNativeStatus(status, nativeAuthoritative);
         if (inspected.ok && status.migrated === true) {
           _recovery.expectedRows = inspected.rows;
+          armBootTimer(nativeReadTimeoutMs(inspected.rows));
           return loadNativeRows(plugin, status).catch(function (e) {
             if (attempt !== _activeBootAttempt || _storageBlocked) return false;
             _nativeMode = false;
@@ -954,6 +1102,25 @@
           });
         }
         if (wasNative) { blockNativeStore(inspected.code, 'native-status'); return false; }
+        /* Fresh API-23 installs must not depend on sql-wasm: migrate the Step-0
+           localStorage snapshot directly into the encrypted native incremental
+           store. This also makes the demo seed guard durable on its first write,
+           so a restart cannot reseed the two-year dataset. */
+        if (typeof WebAssembly !== 'object') {
+          _recovery.stage = 'native-migration';
+          return migrateToNative(plugin).then(function () {
+            if (attempt !== _activeBootAttempt || _storageBlocked) return false;
+            _authorityPending = false; _storageBlocked = false;
+            _recovery.state = 'ready'; _recovery.code = ''; _recovery.stage = 'ready';
+            setReady(); if (_dirty || nativeDirty.size || _nativeClearSeq) flush();
+            log('native-first migration active without WebAssembly');
+            return true;
+          }, function (e) {
+            if (attempt !== _activeBootAttempt) return false;
+            blockNativeStore(recoveryCode(e, 'STORE_UNAVAILABLE'), 'native-migration');
+            return false;
+          });
+        }
         return bootLegacy(plugin);
       }, function (e) {
         if (attempt !== _activeBootAttempt || _storageBlocked) return false;
@@ -999,6 +1166,7 @@
       keys: function () { if (storageUnavailable()) return []; if (_ready) return memKeys().slice(); var a = [], n = nLen.call(ls); for (var i = 0; i < n; i++) a.push(nKey.call(ls, i)); return a; },
       length: function () { if (storageUnavailable()) return 0; return _ready ? MEM.size : nLen.call(ls); },
       ready: function () { return _ready; },
+      authoritative: function () { return _ready && !storageUnavailable(); },   /* S03a X2-F02: true only when reads and writes are served from the authoritative store (not blocked, not pending) */
       whenReady: function (cb) { if (typeof cb !== 'function') return; if (_ready) { try { cb(); } catch (e) {} } else _whenReadyCbs.push(cb); },
       flush: function () { if (storageUnavailable()) return Promise.reject(blockedStorageError()); _dirty = true; return flush(); },
       recoveryStatus: recoveryStatus,
