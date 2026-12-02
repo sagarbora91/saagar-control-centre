@@ -152,6 +152,9 @@
       }, function () { return null; });
     }
     var SAVE_DEBOUNCE = 6000;           /* whole-file export is heavy */
+    var NATIVE_SAVE_DEBOUNCE = 250;     /* F1: native-incremental saves only the changed keys, so a small write is made durable in ~250 ms, not 6 s */
+    var NATIVE_SAVE_MAX_WAIT = 1500;    /* F1: a steady stream of writes can not push the save back beyond this */
+    var _saveFirstAt = 0, _persistFailed = false, _walForceFlush = false;
     var BOOT_TIMEOUT_MS = 6000;         /* fast status/probe deadline */
     var NATIVE_READ_MIN_TIMEOUT_MS = 120000;
     var NATIVE_READ_MAX_TIMEOUT_MS = 300000;
@@ -424,16 +427,17 @@
              DB hits disk promptly. Only shift as an absolute last resort. */
           for (var di = 0; di < w.length && s.length > WAL_MAX; di++) { if (w[di] && w[di].op === 'set' && !w[di].big && w[di].v != null) { delete w[di].v; w[di].big = 1; s = JSON.stringify(w); } }
           while (s.length > WAL_MAX && w.length > 1) { w.shift(); s = JSON.stringify(w); }
-          _dirty = true; try { flush(); } catch (_) {}
+          _dirty = true; _walForceFlush = true;
         }
         nSet.call(ls, WAL_KEY, s);
       } catch (e) {
         /* quota or other failure: do NOT silently lose durability — escalate to a prompt persist */
-        _lastError = 'wal:' + ((e && e.message) || 'append'); try { _dirty = true; flush(); } catch (_) {}
+        _lastError = 'wal:' + ((e && e.message) || 'append'); _dirty = true; _walForceFlush = true;
       }
-      if (entry.big) { _dirty = true; try { flush(); } catch (_) {} }   /* big value: persist promptly so the pointer is quickly backed by the DB */
+      if (entry.big) { _dirty = true; _walForceFlush = true; }   /* big value: persist promptly so the pointer is quickly backed by the DB (F1: the flush now runs from takeForcedFlush() AFTER the caller has marked the key dirty; before, it ran first and its snapshot missed the new value, so the save slipped to the 6 s timer) */
       return entry.seq;
     }
+    function takeForcedFlush() { if (!_walForceFlush) return; _walForceFlush = false; try { flush(); } catch (_) {} }
     /* §13.1 race-free clear: keep only entries newer than the persisted snapshot. Returns # kept. */
     function clearWALThrough(through) {
       try {
@@ -471,7 +475,15 @@
       _persistPerf.push({ id: id, at: new Date().toISOString(), ok: ok === true, exportMs: Math.max(0, exportMs || 0), totalMs: Math.max(0, totalMs || 0) });
       if (_persistPerf.length > 40) _persistPerf = _persistPerf.slice(-40);
     }
-    function scheduleSave() { if (_resetting || _bulk) return; clearTimeout(_saveTimer); _saveTimer = setTimeout(function () { flush(); }, SAVE_DEBOUNCE); }
+    function scheduleSave() {
+      if (_resetting || _bulk) return;
+      var now = Date.now(), delay = SAVE_DEBOUNCE;
+      if (_nativeMode && !_persistFailed) {      /* F1: short debounce on the incremental path; a failing store falls back to the slow retry so it is not hammered */
+        if (!_saveFirstAt) _saveFirstAt = now;
+        delay = Math.max(0, Math.min(NATIVE_SAVE_DEBOUNCE, _saveFirstAt + NATIVE_SAVE_MAX_WAIT - now));
+      }
+      clearTimeout(_saveTimer); _saveTimer = setTimeout(function () { flush(); }, delay);
+    }
     function encodeNativeOp(snapshot, dek) {
       if (snapshot.type === 'remove') return sha256Hex(snapshot.key).then(function (keyId) { return { type: 'remove', keyId: keyId, seq: snapshot.seq }; });
       return encodeNativeRecord(snapshot.key, snapshot.value, dek).then(function (record) {
@@ -543,9 +555,10 @@
         var remaining = clearWALThrough(through);
         _dirty = remaining > 0 || nativeDirty.size > 0 || _nativeClearSeq > 0 || _nativeReplaceSeq > 0;
         _nativeRows = MEM.size;
-        _lastSavedAt = new Date().toISOString();
+        _lastSavedAt = new Date().toISOString(); _persistFailed = false;
         return true;
       }, function (e) {
+        _persistFailed = true;
         _lastError = (e && e.message) || 'native-persist';
         log('native incremental persist failed: ' + _lastError + ' - WAL kept');
         return false;
@@ -588,6 +601,7 @@
       return _persistP;
     }
     function flush() {
+      _saveFirstAt = 0;
       if (_bulk) return Promise.resolve(false);   /* §bulk: suspend all persistence until endBulk does the single durable write */
       if (db && dirtyKeys.size) { dirtyKeys.forEach(function (k) { try { var v = MEM.get(k); if (v !== undefined) { db.run('INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', [k, v]); } else { db.run('DELETE FROM kv WHERE k=?', [k]); } dirtyKeys.delete(k); } catch (e) { log('retry failed ' + k + ': ' + (e && e.message)); } }); }
       return persist();
@@ -679,8 +693,8 @@
       if (_bulk && _ready) { if (!MEM.has(k)) _keysCache = null; MEM.set(k, v); if (_nativeMode) { _seq++; markNativeDirty(k, _seq); } else kvUpsert(k, v); return; }   /* §bulk: MEM + in-memory DB only — no per-write WAL/flush; one durable persist at endBulk (seed/large restore) */
       var _isNew = !MEM.has(k);                         /* only a NEW key changes the key list */
       appendWAL('set', k, v);                          /* §13.1 synchronous journal FIRST */
-      if (_ready) { MEM.set(k, v); if (_isNew) _keysCache = null; kvUpsert(k, v); scheduleSave(); _notify(k, undefined, v); }
-      else { var r = nSet.call(ls, k, v); MEM.set(k, v); if (_isNew) _keysCache = null; return r; }   /* pre-ready: today's path + mirror */
+      if (_ready) { MEM.set(k, v); if (_isNew) _keysCache = null; kvUpsert(k, v); scheduleSave(); takeForcedFlush(); _notify(k, undefined, v); }
+      else { var r = nSet.call(ls, k, v); MEM.set(k, v); if (_isNew) _keysCache = null; takeForcedFlush(); return r; }   /* pre-ready: today's path + mirror */
     };
     SP.removeItem = function (k) {
       if (storageUnavailable()) throw blockedStorageError();
@@ -691,7 +705,7 @@
          the last-ditch catastrophic safety copy; if we never propagated deletes, a key the user deleted
          in C-mode could resurrect when ALL DB files are lost. Deletes only SHRINK native (sets stay
          MEM-only), so the 5 MB cap stays gone. */
-      if (_ready) { MEM.delete(k); _keysCache = null; kvDelete(k); try { nRemove.call(ls, k); } catch (e) {} scheduleSave(); _notify(k, undefined, null); }
+      if (_ready) { MEM.delete(k); _keysCache = null; kvDelete(k); try { nRemove.call(ls, k); } catch (e) {} scheduleSave(); takeForcedFlush(); _notify(k, undefined, null); }
       else { var r = nRemove.call(ls, k); MEM.delete(k); _keysCache = null; return r; }
     };
     SP.clear = function () {
@@ -881,7 +895,11 @@
       }).then(function (result) {
         if (!result || result.migrated !== true || Number(result.rows) !== snapshots.length) throw new Error('Native migration verification did not complete');
         _nativeMode = true; _nativeRows = snapshots.length; try { if (db && db.close) db.close(); } catch (e) {} db = null; dirtyKeys.clear(); nativeDirty.clear(); _nativeClearSeq = 0; _nativeReplaceSeq = 0;
-        clearWALThrough(migrateSeq); _dirty = false; _lastSavedAt = new Date().toISOString(); _nativeBooting = false;
+        /* F2: the snapshot above was taken when the copy began. A write made while the copy ran (1-3 min with big data) went to MEM and the WAL only; clearing nativeDirty and _dirty here left it unsaved, so a force-stop lost it (a 1.7 MB job list is a WAL pointer, not recoverable). The WAL entries newer than migrateSeq name those keys and MEM holds their current values: mark them dirty so the first save after ready writes them. */
+        clearWALThrough(migrateSeq);
+        var lateWal = walRead();   /* walRead() never throws (it catches its own parse errors) */
+        for (var li = 0; li < lateWal.length; li++) { var le = lateWal[li]; if (!le || !(le.seq > migrateSeq)) continue; if (le.op === 'clear') { nativeDirty.clear(); _nativeClearSeq = le.seq; } else if (le.k != null) markNativeDirty(le.k, le.seq); }
+        _dirty = nativeDirty.size > 0 || _nativeClearSeq > 0; _lastSavedAt = new Date().toISOString(); _nativeBooting = false;
         try { nSet.call(ls, MIGRATED_KEY, '1'); nSet.call(ls, NATIVE_MIGRATED_KEY, '1'); } catch (e) {}
         log('migrated and verified ' + snapshots.length + ' records in native incremental SQLite');
         return true;
@@ -1026,7 +1044,7 @@
           _keysCache = null;                 /* MEM rebuilt by replayWAL + reconcile — drop any cached key list */
           if (lateHeal) log('late DB load after boot-timeout fallback — MEM healed from DB (was on native-LS fallback)');
           if (migrationPlugin && !lateHeal) {
-            return migrateToNative(migrationPlugin).then(function () { setReady(); return true; }, function (e) {
+            return migrateToNative(migrationPlugin).then(function () { setReady(); if (_dirty || nativeDirty.size || _nativeClearSeq) flush(); return true; }, function (e) {
               _nativeBooting = false; _lastError = (e && e.message) || 'native-migration';
               log('native migration failed (' + _lastError + ') - legacy persistence retained');
               setReady(); _dirty = true; return flush();
@@ -1094,7 +1112,7 @@
             if (attempt !== _activeBootAttempt || _storageBlocked) return false;
             _authorityPending = false; _storageBlocked = false;
             _recovery.state = 'ready'; _recovery.code = ''; _recovery.stage = 'ready';
-            setReady();
+            setReady(); if (_dirty || nativeDirty.size || _nativeClearSeq) flush();
             log('native-first migration active without WebAssembly');
             return true;
           }, function (e) {

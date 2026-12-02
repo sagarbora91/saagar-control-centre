@@ -11,8 +11,8 @@
     "sha256": "6f43e69dc8206422686f345e8224818d438ec9a50fc1a3800ca6e4502d459f8a"
   },
   "storageCore": {
-    "bytes": 90348,
-    "sha256": "34f5683bbabf98f32d51cbf497f02737d13fea6798aaced024accf80272f1a6d"
+    "bytes": 92444,
+    "sha256": "5b6997f866e641b21dd3927ecae8d06e37f92192eab53c91f40c4bf8d5a8dfdd"
   },
   "analyser": {
     "bytes": 20945,
@@ -417,7 +417,7 @@
   },
   "phase1Fixtures": {
     "capabilityRegisterSha256": "149d72d19ffd47990524be3dac51d13577c0340280d2344a5472e2bda29b8999",
-    "g0FrozenSha256": "e5fe036c95a1c3c3055746f4cde71b8c421bc35baac0d36e470d128548d02588"
+    "g0FrozenSha256": "d1eb6bed09ad51987e742b741a65c8b632622c7a8a85ad9cc490071a6425f0a4"
   },
   "mah4": {
     "dynamicLocal": {

@@ -93,6 +93,9 @@ export function g0Buffer(rel) {
   try { if (fs.existsSync(ws)) return fs.readFileSync(ws); } catch { /* fall through to git */ }
   try { return execFileSync('git', ['-C', TEST_ROOT, 'show', G0_COMMIT + ':' + rel], { maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return null; }
 }
+// Storage wave (F1/F2, owner word 2026-12-02: "Re-record hashes"): www/storage-core.js changed on purpose. Its recorded hash was re-recorded in the wave-1 and wave-2
+// frozen tables, so the wave-1 frozen table is the ONE Phase 1 fixture allowed to differ from the wave-start commit; its new sha is pinned in g0-baseline.json.
+export const STORAGE_REBOUND_FIXTURE = 'tests/fixtures/service-wave-1/g0-frozen.json';
 export function gitChangedSinceG0(prefixes) {
   try {
     const out = execFileSync('git', ['-C', TEST_ROOT, 'diff', '--name-only', G0_COMMIT, '--'].concat(prefixes), { maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8');

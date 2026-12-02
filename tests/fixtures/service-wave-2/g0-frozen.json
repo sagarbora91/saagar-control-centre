@@ -653,8 +653,8 @@
    "sha256": "616011bed1d2e11920dd2478621652919232b3bdb00246c5493dbd2d6da88676"
   },
   "www/storage-core.js": {
-   "bytes": 90348,
-   "sha256": "34f5683bbabf98f32d51cbf497f02737d13fea6798aaced024accf80272f1a6d"
+   "bytes": 92444,
+   "sha256": "5b6997f866e641b21dd3927ecae8d06e37f92192eab53c91f40c4bf8d5a8dfdd"
   },
   "www/storage-recovery-policy.js": {
    "bytes": 8593,

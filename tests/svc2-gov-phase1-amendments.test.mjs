@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // GIT = the repo that holds the wave-start commit (read only). NOW = the tree whose tests are judged: the repo, or a scratch copy named by
@@ -16,6 +17,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const GIT = path.resolve(here, '..');
 const REPO = path.resolve(process.env.SVC2_GOV_ROOT || GIT);
 const BASE = '031841f';
+// Storage wave (F1/F2, owner word 2026-12-02: "Re-record hashes"): www/storage-core.js changed on purpose. Its recorded hash was re-recorded in the wave-1 and wave-2
+// frozen tables, so the wave-1 frozen table is the ONE Phase 1 fixture allowed to differ from the wave-start commit; its new sha is pinned in g0-baseline.json.
+const STORAGE_REBOUND_FIXTURE = 'tests/fixtures/service-wave-1/g0-frozen.json';
 
 function git(args, opts = {}) {
   return execFileSync('git', args, { cwd: GIT, encoding: opts.buf ? 'buffer' : 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
@@ -115,7 +119,7 @@ test('T15.3 every other committed test and test helper is byte-identical to the 
   }).filter(Boolean);
   assert.ok(listed.length > 380, 'the wave start holds the committed tests');
   const bad = [];
-  const existing = listed.filter((x) => !amended.has(x.file) && !Object.prototype.hasOwnProperty.call(INTEGRATOR_FILES, x.file) && fs.existsSync(path.join(REPO, x.file)));
+  const existing = listed.filter((x) => !amended.has(x.file) && !Object.prototype.hasOwnProperty.call(INTEGRATOR_FILES, x.file) && x.file !== STORAGE_REBOUND_FIXTURE && fs.existsSync(path.join(REPO, x.file)));
   for (let i = 0; i < existing.length; i += 200) {
     const part = existing.slice(i, i + 200);
     const out = execFileSync('git', ['hash-object', '--no-filters', '--'].concat(part.map((x) => path.join(REPO, x.file))), { cwd: GIT, encoding: 'utf8' }).split('\n').filter(Boolean);
@@ -144,6 +148,11 @@ test('T15.4 the Phase 1 fixtures keep their wave-start bytes (the register and t
   const listed = git(['ls-tree', '-r', BASE, 'tests/fixtures/service-wave-1']).split('\n').filter(Boolean).map((l) => /^(\d+) blob ([0-9a-f]{40})\t(.+)$/.exec(l)).filter(Boolean);
   assert.ok(listed.length >= 2);
   for (const m of listed) {
+    if (m[3] === STORAGE_REBOUND_FIXTURE) {
+      const pinned = JSON.parse(fs.readFileSync(path.join(REPO, 'tests/fixtures/service-wave-2/g0-baseline.json'), 'utf8')).phase1Fixtures.g0FrozenSha256;
+      assert.equal(createHash('sha256').update(fs.readFileSync(path.join(REPO, m[3]))).digest('hex'), pinned, m[3] + ' (storage-wave re-record, sha pinned in g0-baseline.json)');
+      continue;
+    }
     const out = execFileSync('git', ['hash-object', '--no-filters', '--', path.join(REPO, m[3])], { cwd: GIT, encoding: 'utf8' }).trim();
     assert.equal(out, m[2], m[3]);
   }

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import {
   WORKSPACE, PHASE1, BILLING, FORBIDDEN_NOTE, abs, exists, readBuf, readText, sha256, listFiles, loadJson, fixtureBuf, phase1Buf,
-  workspaceExists, bytesIssues, gitChangedSinceG0, g0Buffer
+  workspaceExists, bytesIssues, gitChangedSinceG0, g0Buffer, STORAGE_REBOUND_FIXTURE
 } from './lib/svc2-gov-common.mjs';
 
 const require = createRequire(import.meta.url);
@@ -113,7 +113,7 @@ test('T1.4 the Phase 1 fixtures are not regenerated: the Phase 1 register and th
   assert.equal(sha256(phase1Buf('g0-frozen.json')), G0.phase1Fixtures.g0FrozenSha256);
   // the plan quotes 'e5fe036c...' for the register; the file at G0 hashes differently, so the pin is the tool-measured sha above
   const moved = gitChangedSinceG0(['tests/fixtures/service-wave-1']);
-  if (moved !== null) assert.deepEqual(moved, [], 'no Phase 1 fixture differs from the G0 commit');
+  if (moved !== null) assert.deepEqual(moved.filter((f) => f !== STORAGE_REBOUND_FIXTURE), [], 'no Phase 1 fixture differs from the G0 commit (except the storage-wave re-recorded frozen table, whose sha is pinned above)');
 });
 
 test('T1.5 module-manifest.js still lists 12 modules and 66 shared assets and none of the 14 Service files', () => {
