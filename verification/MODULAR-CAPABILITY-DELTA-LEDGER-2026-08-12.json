@@ -23,7 +23,7 @@
       "visible-action": 496
     },
     "conflicts": 0,
-    "inventorySha256": "a6b0504229e4d43d8d23b0d825694777f10162edb677c64880db0a5a5db0bb5e"
+    "inventorySha256": "52ea71ea7effa20b167260ff47e3512d2cfcde1064de30a1f89fde0e4f887eca"
   },
   "deltas": [
     {
@@ -23433,7 +23433,7 @@
       "current": {
         "category": "failure-posture",
         "outcome": {
-          "catchBlocks": 19,
+          "catchBlocks": 20,
           "explicitFallbackSites": 17,
           "swallowedCatchBlocks": 0,
           "throwSites": 16,
@@ -23441,7 +23441,7 @@
         },
         "surface": "script-service-billing-core"
       },
-      "currentOutcomeSha256": "66023f4cda87487fa78031212c7bda16b6f8230c931d6cc367eabef6d8a93b57",
+      "currentOutcomeSha256": "83ce8bdede52b399c8c67b1dcf1af5d989be884e01aee9a164cba6337a335ee3",
       "ownerApproval": "pending",
       "reason": "New Service Billing (Phase 2) script surface, one of seven www files; owner decision given in chat, 2026-11-18 (go-ahead to build Phase 2). Owner reconfirmation pending.",
       "reviewClass": "service-wave-2-2026-11-billing-surface"
@@ -23566,14 +23566,14 @@
         "category": "failure-posture",
         "outcome": {
           "catchBlocks": 5,
-          "explicitFallbackSites": 22,
+          "explicitFallbackSites": 23,
           "swallowedCatchBlocks": 0,
           "throwSites": 1,
           "userVisibleErrorSites": 0
         },
         "surface": "script-service-stores-docs"
       },
-      "currentOutcomeSha256": "c1704ce62fc617da85ef60410c79c5f79b4b7b38fb47b49f8e621168690b9546",
+      "currentOutcomeSha256": "cf4f2681f109cdca0e190446e6fb8d8da600d9426f9ef05bde3734a45a77fe65",
       "ownerApproval": "pending",
       "reason": "New Service Stores (Phase 1) script surface, one of seven www files; owner decision given in chat, 2026-11-12 (design answers) and owner decision given in chat, 2026-11-13 (go-ahead to build). Owner reconfirmation pending.",
       "reviewClass": "service-wave-1-2026-11-stores-surface"

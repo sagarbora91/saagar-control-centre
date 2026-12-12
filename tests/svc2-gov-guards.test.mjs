@@ -113,7 +113,9 @@ test('T1.4 the Phase 1 fixtures are not regenerated: the Phase 1 register and th
   assert.equal(sha256(phase1Buf('g0-frozen.json')), G0.phase1Fixtures.g0FrozenSha256);
   // the plan quotes 'e5fe036c...' for the register; the file at G0 hashes differently, so the pin is the tool-measured sha above
   const moved = gitChangedSinceG0(['tests/fixtures/service-wave-1']);
-  if (moved !== null) assert.deepEqual(moved.filter((f) => f !== STORAGE_REBOUND_FIXTURE), [], 'no Phase 1 fixture differs from the G0 commit (except the storage-wave re-recorded frozen table, whose sha is pinned above)');
+  // wave 3, item 21 (owner decision given in chat, 2026-12-05 and 2026-12-12): one "meaning" line of the Phase 1 register was reworded; its new sha is pinned above
+  const WAVE3_REGISTER_FIXTURE = 'tests/fixtures/service-wave-1/capability-register.json';
+  if (moved !== null) assert.deepEqual(moved.filter((f) => f !== STORAGE_REBOUND_FIXTURE && f !== WAVE3_REGISTER_FIXTURE), [], 'no Phase 1 fixture differs from the G0 commit (except the storage-wave re-recorded frozen table and the wave-3 reworded register, whose shas are pinned above)');
 });
 
 test('T1.5 module-manifest.js still lists 12 modules and 66 shared assets and none of the 14 Service files', () => {

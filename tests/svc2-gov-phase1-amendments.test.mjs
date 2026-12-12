@@ -20,6 +20,12 @@ const BASE = '031841f';
 // Storage wave (F1/F2, owner word 2026-12-02: "Re-record hashes"): www/storage-core.js changed on purpose. Its recorded hash was re-recorded in the wave-1 and wave-2
 // frozen tables, so the wave-1 frozen table is the ONE Phase 1 fixture allowed to differ from the wave-start commit; its new sha is pinned in g0-baseline.json.
 const STORAGE_REBOUND_FIXTURE = 'tests/fixtures/service-wave-1/g0-frozen.json';
+// Service wave 3, item 21 (owner decision given in chat, 2026-12-05: "Yes, approve both", then "Yes, amend them"): the sentence of the code JOB_CLOSED changed on purpose.
+// Row A-18: the Phase 1 capability register may differ from the wave-start commit in exactly that one "meaning" line; its new sha is pinned here.
+const WAVE3_REGISTER_FIXTURE = 'tests/fixtures/service-wave-1/capability-register.json';
+const WAVE3_REGISTER_SHA256 = 'a5a60b3f811a2fc3538e8912795a7a81bf1bea6e2e628494f9751ced63cdbd5a';
+const OLD_JOB_CLOSED = 'This job is closed. Parts cannot be issued or returned on it.';
+const NEW_JOB_CLOSED = 'This job has been billed. Parts cannot be issued or returned on it. If a credit note was made, use Put back in stock.';
 
 function git(args, opts = {}) {
   return execFileSync('git', args, { cwd: GIT, encoding: opts.buf ? 'buffer' : 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
@@ -56,6 +62,11 @@ const ROWS = [
   { rows: 'A-11', file: 'tests/svc1-ui-screens.test.mjs', removed: [/Money for counter sales is not posted to the Expense ledger in this version/], maxRemoved: 1, maxAdded: 2, added: [/^\s*has\(a\.rootHtml\(\), \/Counter sale money is taken as a receipt in Billing and goes to the cash book(\\\.)?\/\);\s*$/] },
   { rows: 'A-12', file: 'tests/svc1-gov-phrases.test.mjs', removed: [/const known = new Set\(rowsOf\(path\.join\(l10n, 'PHRASES\.json'\)\)/, /for \(const f of fragmentFiles\(\)\) for \(const r of rowsOf\(f\)\) known\.add\(r\[0\]\);/, /const stale = rows\.filter\(/, /const unescaped = /], maxRemoved: 4, maxAdded: 10, added: [new RegExp("^\\s*const RETIRED = \\['" + lit(OLD_NOTICE) + "'\\];\\s*$"), /^\s*if \(RETIRED\.includes\(phrase\)\) return false;\s*$/,
     /^\s*\{?.*service-wave-2.*PHRASES.*known\.add\(r\[0\]\).*$/] },
+  // Service wave 3, item 21: the JOB_CLOSED sentence became "This job has been billed. ... use Put back in stock." (A-16 and A-17; A-18 is the register, below; no phrase test needed a change: A-19 unused)
+  { rows: 'A-16', file: 'tests/svc1-ui-realcore.test.mjs', removed: [/This job is closed\\\. Parts cannot be issued or returned on it\\\./], maxRemoved: 1, maxAdded: 1,
+    added: [/^\s*has\(a\.jobHtml\(\), \/This job has been billed\\\. Parts cannot be issued or returned on it\\\. If a credit note was made, use Put back in stock\\\.\/\);\s*$/] },
+  { rows: 'A-17', file: 'tests/svc1-ui-job.test.mjs', removed: [/\['JOB_CLOSED', \/This job is closed\\\.\/\]/], maxRemoved: 1, maxAdded: 1,
+    added: [/^\s*for \(const \[code, text\] of \[.*\['JOB_CLOSED', \/This job has been billed\\\.\/\]\]\) \{\s*$/] },
   { rows: 'A-14', file: 'tests/fix-s02-reports-role.test.mjs', removed: [/assert\.equal\(listed\.length, 25 \+ svc\.length\);/], maxRemoved: 1, maxAdded: 3, added: [allOf(['const svc2 = ['].concat(TEN)), /^\s*assert\.equal\(listed\.length, 25 \+ svc\.length \+ svc2\.length\);\s*$/] }
 ];
 
@@ -73,10 +84,10 @@ function diffLines(oldText, newText) {
 const baseText = (rel) => git(['show', BASE + ':' + rel]);
 const nowText = (rel) => fs.readFileSync(path.join(REPO, rel), 'utf8');
 
-test('T15.1 the table names the ten files of the 15 approved rows, each exists at the wave start and now', { skip: SKIP }, () => {
-  assert.equal(ROWS.length, 10);
+test('T15.1 the table names the twelve files of the approved rows (A-1 to A-15 of wave 2, A-16 and A-17 of wave 3; A-18 is the register), each exists at the wave start and now', { skip: SKIP }, () => {
+  assert.equal(ROWS.length, 12);
   const rows = ROWS.flatMap((r) => r.rows.split(', '));
-  assert.deepEqual(rows.sort(), ['A-1', 'A-10', 'A-11', 'A-12', 'A-13', 'A-14', 'A-15', 'A-2', 'A-3', 'A-4', 'A-5', 'A-6', 'A-7', 'A-8', 'A-9']);
+  assert.deepEqual(rows.sort(), ['A-1', 'A-10', 'A-11', 'A-12', 'A-13', 'A-14', 'A-15', 'A-16', 'A-17', 'A-2', 'A-3', 'A-4', 'A-5', 'A-6', 'A-7', 'A-8', 'A-9']);
   for (const r of ROWS) {
     assert.ok(baseText(r.file).length > 100, r.file + ' at the wave start');
     assert.ok(fs.existsSync(path.join(REPO, r.file)), r.file + ' now');
@@ -119,7 +130,7 @@ test('T15.3 every other committed test and test helper is byte-identical to the 
   }).filter(Boolean);
   assert.ok(listed.length > 380, 'the wave start holds the committed tests');
   const bad = [];
-  const existing = listed.filter((x) => !amended.has(x.file) && !Object.prototype.hasOwnProperty.call(INTEGRATOR_FILES, x.file) && x.file !== STORAGE_REBOUND_FIXTURE && fs.existsSync(path.join(REPO, x.file)));
+  const existing = listed.filter((x) => !amended.has(x.file) && !Object.prototype.hasOwnProperty.call(INTEGRATOR_FILES, x.file) && x.file !== STORAGE_REBOUND_FIXTURE && x.file !== WAVE3_REGISTER_FIXTURE && fs.existsSync(path.join(REPO, x.file)));
   for (let i = 0; i < existing.length; i += 200) {
     const part = existing.slice(i, i + 200);
     const out = execFileSync('git', ['hash-object', '--no-filters', '--'].concat(part.map((x) => path.join(REPO, x.file))), { cwd: GIT, encoding: 'utf8' }).split('\n').filter(Boolean);
@@ -151,6 +162,14 @@ test('T15.4 the Phase 1 fixtures keep their wave-start bytes (the register and t
     if (m[3] === STORAGE_REBOUND_FIXTURE) {
       const pinned = JSON.parse(fs.readFileSync(path.join(REPO, 'tests/fixtures/service-wave-2/g0-baseline.json'), 'utf8')).phase1Fixtures.g0FrozenSha256;
       assert.equal(createHash('sha256').update(fs.readFileSync(path.join(REPO, m[3]))).digest('hex'), pinned, m[3] + ' (storage-wave re-record, sha pinned in g0-baseline.json)');
+      continue;
+    }
+    if (m[3] === WAVE3_REGISTER_FIXTURE) {
+      // A-18: exactly one line may differ from the wave-start text (the JOB_CLOSED meaning), and the whole file is pinned by sha256
+      assert.equal(createHash('sha256').update(fs.readFileSync(path.join(REPO, m[3]))).digest('hex'), WAVE3_REGISTER_SHA256, m[3] + ' (wave 3, item 21, sha pinned here)');
+      const d = diffLines(baseText(m[3]), nowText(m[3]));
+      assert.deepEqual(d.removed.map((l) => l.trim()), ['"meaning": "' + OLD_JOB_CLOSED + '"'], m[3] + ': the only removed line');
+      assert.deepEqual(d.added.map((l) => l.trim()), ['"meaning": "' + NEW_JOB_CLOSED + '"'], m[3] + ': the only added line');
       continue;
     }
     const out = execFileSync('git', ['hash-object', '--no-filters', '--', path.join(REPO, m[3])], { cwd: GIT, encoding: 'utf8' }).trim();

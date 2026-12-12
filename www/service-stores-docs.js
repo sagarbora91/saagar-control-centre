@@ -95,7 +95,7 @@
     ['SUPPLIER_INVOICE_DATE_INVALID', 'The supplier invoice date is not valid.'],
     ['DUPLICATE_SUPPLIER_INVOICE', 'This supplier invoice was already received.'],
     ['JOB_NOT_FOUND', 'The service job was not found.'],
-    ['JOB_CLOSED', 'This job is closed. Parts cannot be issued or returned on it.'],
+    ['JOB_CLOSED', 'This job has been billed. Parts cannot be issued or returned on it. If a credit note was made, use Put back in stock.'],
     ['REASON_REQUIRED', 'Write a reason of at least 5 characters.'],
     ['REASON_INVALID', 'Choose a valid reason.'],
     ['REASON_SIGN_MISMATCH', 'This reason does not match increasing or decreasing stock.'],
@@ -774,9 +774,21 @@
 
     // ------------------------------------------------------------ input readers
 
+    // Free text is checked by the billing hand-over's own text rule (one rule, one message). No hand-over or no answer: no check (Phase 1 behaviour).
+    function textRefusal(s, field) {
+      var pr = s ? portSays('textCheck', [s]) : null;
+      var r;
+      if (!pr || pr.ok !== false) return null;
+      r = fail('INPUT_INVALID', { field: field, code: typeof pr.code === 'string' ? pr.code : '', textCheck: true });
+      if (typeof pr.message === 'string' && pr.message) r.message = pr.message;
+      return r;
+    }
     function readNote(v, min) {
       var s = dcText(v, 200);
+      var ph;
       if (s === null) return fail('INPUT_INVALID', { field: 'note' });
+      ph = textRefusal(s, 'note');
+      if (ph) return ph;
       if (min && s.length < min) return fail('REASON_REQUIRED');
       return { ok: true, value: s };
     }
@@ -1639,6 +1651,7 @@
       if (serial === null) return fail('INPUT_INVALID', { field: 'serialRef' });
       if (claim === null) return fail('INPUT_INVALID', { field: 'claimRef' });
       if (nt === null) return fail('INPUT_INVALID', { field: 'note' });
+      if (textRefusal(nt, 'note')) return textRefusal(nt, 'note');
       return { ok: true, serialRef: serial, claimRef: claim, note: nt };
     }
 

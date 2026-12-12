@@ -65,7 +65,7 @@
     ISSUE_NOT_FOUND: "The issue to return was not found.",
     ISSUE_NOT_JOB: "That entry is not an issue to a job.",
     ISSUE_REVERSED: "That issue has been reversed.",
-    JOB_CLOSED: "This job is closed. Parts cannot be issued or returned on it.",
+    JOB_CLOSED: "This job has been billed. Parts cannot be issued or returned on it. If a credit note was made, use Put back in stock.",
     JOB_IS_STUB: "This job is a placeholder (stub). Check the job details later.",
     JOB_NOT_FOUND: "The service job was not found.",
     KIND_INVALID: "The kind of master is not known.",
@@ -822,6 +822,7 @@
       var extra = d && d.message ? ' ' + String(d.message).slice(0, 160) : '';
       return fill(ERR.SVS_INTERNAL, { code: code }) + extra;
     }
+    if (code === 'INPUT_INVALID' && d && d.textCheck === true && typeof r.message === 'string' && r.message) return r.message;
     if (!ERR[code]) return fill(ERR.SVS_BAD_REPLY, { code: code });
     return ERR[code];
   }

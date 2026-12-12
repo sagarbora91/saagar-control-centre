@@ -535,6 +535,14 @@
         } catch (e) {
           return { ok: false, code: 'SALE_MONEY_UNKNOWN' };
         }
+      },
+      // Free text typed in Stores (notes): the same phone-number rule and the same message as the Billing notes. Never throws.
+      textCheck: function (text) {
+        try {
+          return sbxHasPhone(text) ? sbxFail('TEXT_HAS_PHONE', { field: 'note' }) : { ok: true };
+        } catch (e) {
+          return sbxFail('BCORE_INTERNAL');
+        }
       }
     }));
     if (!sbxObj(made) || made.ok !== true) return sbxFail('BCORE_INTERNAL', { detail: 'billingPort' });

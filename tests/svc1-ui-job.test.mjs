@@ -127,7 +127,7 @@ test('J4 refusals show the layer text in the form and the toast; the form stays 
   await a.click('svs-job-pick-part', '|DIL-0005');
   await a.type('qty', '3');
   await a.type('note', 'keep me');
-  for (const [code, text] of [['PART_UNKNOWN', /This part code is not in the parts master\./], ['PART_INACTIVE', /This part is switched off/], ['SVCS_WRITE_FAILED', /Could not confirm the save\./], ['JOB_CLOSED', /This job is closed\./]]) {
+  for (const [code, text] of [['PART_UNKNOWN', /This part code is not in the parts master\./], ['PART_INACTIVE', /This part is switched off/], ['SVCS_WRITE_FAILED', /Could not confirm the save\./], ['JOB_CLOSED', /This job has been billed\./]]) {
     a.h.core.forced.issueToJob = { ok: false, code };
     await a.click('svs-job-issue-save');
     has(a.jobHtml(), text);

@@ -299,7 +299,8 @@
     if (shareFn) {
       billingPort = {
         creditReturn: function (jobId, creditNoteNo, lines) { return portTarget ? portTarget.creditReturn(jobId, creditNoteNo, lines) : null; },
-        saleReversible: function (saleNo) { return portTarget ? portTarget.saleReversible(saleNo) : null; }
+        saleReversible: function (saleNo) { return portTarget ? portTarget.saleReversible(saleNo) : null; },
+        textCheck: function (text) { return portTarget && typeof portTarget.textCheck === 'function' ? portTarget.textCheck(text) : null; }
       };
     }
     made = docsLib.create(shareFn

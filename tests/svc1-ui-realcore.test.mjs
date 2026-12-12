@@ -180,7 +180,7 @@ test('R4 issue and return on a job: FIFO value, the return goes back to its laye
   await a.type('partSearch', 'dil');
   await a.click('svs-job-pick-part', '|DIL-0005');
   await a.click('svs-job-issue-save');
-  has(a.jobHtml(), /This job is closed\. Parts cannot be issued or returned on it\./);
+  has(a.jobHtml(), /This job has been billed\. Parts cannot be issued or returned on it\. If a credit note was made, use Put back in stock\./);
 });
 
 test('R5 Owner issues beyond stock with the PIN and a note; stock goes negative and the list shows it', { skip }, async () => {

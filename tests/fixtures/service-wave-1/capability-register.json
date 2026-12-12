@@ -3558,7 +3558,7 @@
     {
       "code": "JOB_CLOSED",
       "layer": "docs",
-      "meaning": "This job is closed. Parts cannot be issued or returned on it."
+      "meaning": "This job has been billed. Parts cannot be issued or returned on it. If a credit note was made, use Put back in stock."
     },
     {
       "code": "JOB_IS_STUB",

@@ -85,7 +85,7 @@ test('without share the docs layer is created with exactly the five Phase 1 deps
   assert.equal(makeCore({ share: () => {} }, b).res.ok, true);
   assert.equal(b.length, 1);
   assert.deepEqual(Object.keys(b[0]).sort(), ['billingPort', 'cases', 'fifo', 'masters', 'now', 'store']);
-  assert.deepEqual(Object.keys(b[0].billingPort).sort(), ['creditReturn', 'saleReversible']);
+  assert.deepEqual(Object.keys(b[0].billingPort).sort(), ['creditReturn', 'saleReversible', 'textCheck']);
   // before a target is set both answer null
   assert.equal(b[0].billingPort.creditReturn(JOB, CN, []), null);
   assert.equal(b[0].billingPort.saleReversible('CSL/26-27/0001'), null);
