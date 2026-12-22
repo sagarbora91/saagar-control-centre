@@ -363,8 +363,8 @@ export async function buildCapabilityDeltaLedger(workspaceRoot = root) {
   assert.deepEqual(categoryCounts(current), { route: 13, 'visible-action': 496, permission: 32, 'persisted-outcome': 90, 'failure-posture': 136 });
   assert.equal(count('added'), 464);
   assert.equal(count('removed'), 352);
-  assert.equal(count('changed'), 60);
-  assert.equal(classCount('handler-body-hash-only'), 35);
+  assert.equal(count('changed'), 67);
+  assert.equal(classCount('handler-body-hash-only'), 42);
   assert.equal(classCount('failure-posture-source-boundary-change'), 21);
   assert.equal(classCount('report-presentation-enrichment-fallback-added'), 1);
   assert.equal(classCount('shell-global-search-v1-entry-button'), 1);

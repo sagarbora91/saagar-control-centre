@@ -171,6 +171,58 @@
   <script src="../../etp-e7-presentation.js"></script>
   <script src="../../etp-e7-module-host.js"></script>
   <script>
+/* DURABILITY (Fix 2): a "Saved" message waits for the real save. Identical text in every module page.
+   The page updates its lists and memory at once; only the success message, the form reset and the modal close wait for stSaved().
+   While a save waits (ST_BUSY > 0):
+   - every WRITE ENTRY FUNCTION of the page must start with "if (stBusy()) return;" (shows "Please wait, saving…", does nothing else);
+   - stLock() also disables every button, select, textarea and input (except hidden ones and the Home button) as a visual hint, and stRelock()
+     (call it at the end of each redraw) disables controls drawn during the wait;
+   - unlock re-enables ONLY the controls stLock disabled; after the success/failure step stSaved() calls the page's optional stAfterUnlock() so the page recomputes its own enable rules and applies deferred events. */
+var ST_MS = 10000, ST_BUSY = 0, ST_HELD = [];
+var ST_FAIL = 'Not saved yet. Keep the app open and try again.', ST_FAIL_CHG = 'Change not saved yet. Keep the app open.', ST_WAIT = 'Please wait, saving…';
+try { if (window.__ST_FLUSH_TIMEOUT_MS) ST_MS = Number(window.__ST_FLUSH_TIMEOUT_MS) || ST_MS; } catch (e) {}   /* test hook: it can only lengthen or shorten the wait */
+function stStore() { try { var p = window.parent && window.parent !== window ? window.parent.SaagarStore : null; return p || null; } catch (e) { return null; } }
+function stWill() {   /* true only when flush() really writes to a file or native store */
+  var p = stStore(); if (!p || typeof p.flush !== 'function') return false;
+  try { if (typeof p._status !== 'function') return true; var s = p._status(); return !!(s && s.hasFS === true); } catch (e) { return true; }
+}
+function stSay(m) { try { if (typeof showToast === 'function') showToast(m); else if (typeof toast === 'function') toast(m); } catch (e) {} }
+function stRun(fn) { try { if (fn) fn(); } catch (e) { try { console.warn('stRun: callback failed (' + (e && e.name) + ')'); } catch (e2) {} } }
+function stWrite(fn) { try { fn(); return true; } catch (e) { return false; } }   /* every write goes through here: false = the write itself failed */
+function stBusy() { if (ST_BUSY > 0) { stSay(ST_WAIT); return true; } return false; }
+function stLock(on) {
+  var i, list, el;
+  if (on) {
+    try { list = document.querySelectorAll('button, select, textarea, input'); } catch (e) { list = []; }
+    for (i = 0; i < list.length; i++) {
+      el = list[i];
+      if (el.disabled || el.id === 'st-v5-home-fab' || el.type === 'hidden') continue;
+      el.disabled = true; ST_HELD.push(el);
+    }
+  } else {
+    while (ST_HELD.length) ST_HELD.pop().disabled = false;
+  }
+}
+function stRelock() { if (ST_BUSY > 0) stLock(true); }
+function stAttempt() {   /* resolves true only if flush() answered true; never rejects; waits at most ST_MS */
+  return new Promise(function (res) {
+    var done = false, t = setTimeout(function () { fin(false); }, ST_MS);
+    function fin(v) { if (done) return; done = true; clearTimeout(t); res(v === true); }
+    try { Promise.resolve(stStore().flush()).then(fin, function () { fin(false); }); } catch (e) { fin(false); }
+  });
+}
+/* stSaved(onOk, onFail, failMsg): call AFTER the write and after the page redrew its list.
+   onOk runs only after flush() answered true (no real store: now, in the same tick). Otherwise failMsg (default ST_FAIL) is shown and onFail runs. */
+function stSaved(onOk, onFail, failMsg) {
+  if (!stWill()) { stRun(onOk); return false; }
+  ST_BUSY++; if (ST_BUSY === 1) stLock(true);
+  stAttempt().then(function (ok) {
+    ST_BUSY--; if (ST_BUSY === 0) stLock(false);
+    if (ok) stRun(onOk); else { stSay(failMsg || ST_FAIL); stRun(onFail); }
+    if (ST_BUSY === 0 && typeof stAfterUnlock === 'function') stRun(stAfterUnlock);   /* after the success/failure step, so a deferred shell event wins over the form reset */
+  });
+  return true;
+}
     (function () {
       'use strict';
       var VIEWS = ['import', 'bridge', 'verified', 'coverage', 'reconciliation'];
@@ -196,6 +248,12 @@
         notice.className = 'notice' + (kind ? ' ' + kind : '');
         text(notice, message);
       }
+      /* Fix 2: the shared helper above shows its texts through showToast; on this page they go to the import notice.
+         stAfterUnlock lets the page re-apply its own enable rules (Confirm stays off without a token) after the helper unlocks. */
+      window.showToast = function (message) { setNotice(message, message === ST_WAIT ? '' : 'error'); };
+      window.stAfterUnlock = function () { setBusy(state.busy); };
+      /* Fix 2: controls drawn while a save waits (scope rows, E3-E6 and E7 panels drawn by shared code) are locked too. */
+      try { if (typeof MutationObserver === 'function' && document.body) new MutationObserver(function () { stRelock(); }).observe(document.body, { childList: true, subtree: true }); } catch (_) {}
       function scope() {
         var result = {};
         document.querySelectorAll('[data-etp-scope]').forEach(function (field) { result[field.getAttribute('data-etp-scope')] = String(field.value || '').trim(); });
@@ -263,7 +321,18 @@
         document.getElementById('etpCoverageConfirmed').checked = false;
         state.confirmationToken = '';
       }
+      /* Fix 2: start the save wait (lock) first, then redraw the scope list; a redraw cannot fail the save step.
+         After a failed save the files stay selected and the text says how to retry: "Validate reports" again answers
+         "already current" once the save lands (the publish token is single use, so Confirm cannot be tapped again). */
+      var ST_RETRY = ST_FAIL + ' To retry, tap "Validate reports" again with the same files.';
+      async function waitForSave(savedScope, okText) {
+        setBusy(false); setNotice(ST_WAIT, '');
+        stSaved(function () { resetImportFiles(); setBusy(false); setNotice(okText, 'success'); }, null, ST_RETRY);
+        try { setActiveScope(savedScope, false); await refreshScopes(); } catch (_) {}
+        stRelock();
+      }
       async function validateImport(event) {
+        if (stBusy()) { event.preventDefault(); return; }   /* Fix 2: a publish save still waits; preventDefault keeps the form from submitting */
         event.preventDefault();
         if (state.busy) return;
         var api = importGateway(), selectedScope = scope();
@@ -273,6 +342,7 @@
         if (!document.getElementById('etpCoverageConfirmed').checked) { setNotice('Confirm that the selected exports collectively cover the complete period.', 'error'); return; }
         state.confirmationToken = '';
         setBusy(true); setNotice('Combining and validating the selected report exports securely. Nothing is published yet.', '');
+        var handed = false;   /* Fix 2: true once stSaved owns the unlock, so finally must not re-enable the locked controls */
         try {
           var result = await api.run({
             scope: selectedScope,
@@ -283,30 +353,32 @@
             state.confirmationToken = result.confirmationToken;
             setNotice('Validation and reconciliation passed. Review the scope, then confirm publication with Owner approval.', 'success');
           } else if (result && result.ok === true && result.state === 'DUPLICATE_NOOP' && result.changed === false) {
-            setActiveScope(selectedScope, false);
-            resetImportFiles();
-            setNotice('This exact report set is already current. No duplicate publication was created.', 'success');
-            await refreshScopes();
+            /* Fix 2: the shell wrote an import-history event into SaagarStore; "already current" waits for flush() (this is also the retry after a failed publish save). */
+            handed = true;
+            await waitForSave(selectedScope, 'This exact report set is already current. No duplicate publication was created.');
           } else setNotice('Validation stopped safely (' + safeCode(result && result.code, 'ETP_IMPORT_FAILED') + '). Nothing was published.', 'error');
         } catch (_) { setNotice('Validation stopped safely (ETP_IMPORT_FAILED). Nothing was published.', 'error'); }
-        finally { setBusy(false); }
+        finally { if (!handed) setBusy(false); }
       }
       async function confirmImport() {
+        if (stBusy()) return;
         if (state.busy || !state.confirmationToken) return;
         var api = importGateway(), token = state.confirmationToken;
         state.confirmationToken = '';
         if (!api || typeof api.confirm !== 'function') { setNotice('Secure ETP gateway unavailable. Nothing was changed.', 'error'); setBusy(false); return; }
         setBusy(true); setNotice('Requesting fresh Owner approval and atomic publication…', '');
+        var handed = false;   /* Fix 2: true once stSaved owns the unlock, so finally must not re-enable the locked controls */
         try {
           var result = await api.confirm({ confirmationToken: token });
           if (result && result.ok === true && result.state === 'ACCEPTED' && result.changed === true) {
-            setActiveScope(scope(), false);
-            resetImportFiles();
-            setNotice('Verified reports published successfully. The active generation is ready for approved views.', 'success');
-            await refreshScopes();
+            /* Fix 2: the shell wrote the control receipt and import history into SaagarStore before answering ACCEPTED;
+               the scope list redraws at once, the success text and the form reset wait for flush(). On failure the files stay
+               selected, so "Validate reports" again is the retry (it answers "already current" once the save lands). */
+            handed = true;
+            await waitForSave(scope(), 'Verified reports published successfully. The active generation is ready for approved views.');
           } else setNotice('Publication stopped safely (' + safeCode(result && result.code, 'ETP_CONFIRMATION_FAILED') + ').', 'error');
         } catch (_) { setNotice('Publication stopped safely (ETP_CONFIRMATION_FAILED).', 'error'); }
-        finally { setBusy(false); }
+        finally { if (!handed) setBusy(false); }
       }
       function appendMetric(host, label, value) {
         var card = document.createElement('div'), small = document.createElement('small'), strong = document.createElement('strong');

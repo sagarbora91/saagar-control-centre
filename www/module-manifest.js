@@ -730,8 +730,8 @@
       "file": "modules/stock/index.html",
       "subtitle": "Daily opening, inward, sale, transfer, return, physical and closing stock control.",
       "summary": "Inventory movement and variance control for store operations.",
-      "bytes": 179372,
-      "sha256": "2e3a89459ff82c405fb709657e48073f3d2407d77ec592b28966fa46583927f8",
+      "bytes": 200941,
+      "sha256": "959ea06ba8094ab95aa8e75d63699a0f89b72208cbe10946d0fb789307a1f15f",
       "source_title": "Saagar Traders — Daily Stock Register v3",
       "src": "modules/stock/index.html"
     },
@@ -760,8 +760,8 @@
       "file": "modules/qms/index.html",
       "subtitle": "Walk-in capture, CRO rotation, lead closure (sale / service / non-purchase) and follow-ups.",
       "summary": "Front-desk queue + CRO rotation. Closures auto-fill the Daily Staff Register.",
-      "bytes": 154359,
-      "sha256": "8ad57f393bb63cf823b16e414c779c3dc46dac22a166065000047f9725b7072a",
+      "bytes": 170968,
+      "sha256": "7c7de9193b23a8f2c917ae15863e9d39b8a4156977ef705a0d6e674f4a3e974a",
       "src": "modules/qms/index.html"
     },
     {
@@ -774,8 +774,8 @@
       "file": "modules/dsr/index.html",
       "subtitle": "Per-CRO daily log: opening, in/out, sales, non-purchase, tasks, marketing, cleaning (photo), closing, SM audit.",
       "summary": "CRO daily accountability hub; receives QMS auto-fill; rolls counts up to Stock.",
-      "bytes": 151213,
-      "sha256": "faac2f8ce947ecca5d082855ba159e31ec52535b4d97921c6f4249e9dcc866ac",
+      "bytes": 176706,
+      "sha256": "418d4db45dd96132450c79321ba6ba902fb548e231db397ff4e0051b21e6d05b",
       "src": "modules/dsr/index.html"
     },
     {
@@ -788,8 +788,8 @@
       "file": "modules/expense/index.html",
       "subtitle": "Central financial ledger: income/expense, auto-locked daily cash statement, cross-module feeds, maker-checker.",
       "summary": "Single master ledger with auto cash reconciliation and WSC/Payroll/Stock/QMS integration.",
-      "bytes": 177168,
-      "sha256": "8c231ac500dcdb12c5a0de1302c55e7548fb57e0a8ca62a444fbd3c1ca9c5bbb",
+      "bytes": 211299,
+      "sha256": "3874ff57df4db3b3a41117fef554b590abc48b861fb48d40cbef4286325d809d",
       "source_title": "Tanishq Gold Mart · Expense Manager",
       "src": "modules/expense/index.html"
     },
@@ -803,8 +803,8 @@
       "file": "modules/grooming/index.html",
       "subtitle": "Daily staff presentation checklist, scoring and monthly records.",
       "summary": "Readiness and staff grooming compliance tracker.",
-      "bytes": 83181,
-      "sha256": "0daebce8cbe61f54f3a2fb2d49e9bf46918207de41580c906aceb62ba399de30",
+      "bytes": 92001,
+      "sha256": "c3036a7b8e080a4b79d8277b6872ae38d291026df4c6d59579918b8b4db38f55",
       "source_title": "Saagar Traders — Grooming Checklist",
       "src": "modules/grooming/index.html"
     },
@@ -818,8 +818,8 @@
       "file": "modules/cro_audit/index.html",
       "subtitle": "10-task daily CRO performance rubric with store/CRO/SM selectors, dashboard trends and targets.",
       "summary": "Daily 10-point CRO scoring; pulls grooming score; trend dashboard.",
-      "bytes": 114663,
-      "sha256": "f824ec1157e55a9f266c2a4f2162d67a157e96a221c8f59d527610f00d43636c",
+      "bytes": 122907,
+      "sha256": "fd9817970098c92ad49179bdb78184a7a18d4e8e964b40cfc63f6194110a7c8d",
       "src": "modules/cro_audit/index.html"
     },
     {
@@ -832,8 +832,8 @@
       "file": "modules/payroll/index.html",
       "subtitle": "Saagar Traders Payroll Suite — attendance, salary days, deductions, statutory, PDF/Excel payslips. Data key unchanged.",
       "summary": "Latest Saagar Traders payroll (single-file, offline). Same payroll_suite_v1_2026 data as before.",
-      "bytes": 227839,
-      "sha256": "e04a681a33721dd91d4591c515ac061d7a79f76c3bfabdd78f9fedfb29283e76",
+      "bytes": 241069,
+      "sha256": "6da4b2e5248dd06342c4e5fcab35f029488b1086969e12bb059c325a90f63eb5",
       "source_title": "Gold Mart Group — Payroll Suite",
       "src": "modules/payroll/index.html"
     },
@@ -847,8 +847,8 @@
       "file": "modules/leave/index.html",
       "subtitle": "Leave planning, holiday visibility and staff availability calendar.",
       "summary": "Team leave management and availability control.",
-      "bytes": 149512,
-      "sha256": "bb4977c33d1aaeed37f94214dc5aefedebef52b4fd7a88a39f964024de3b5c8c",
+      "bytes": 170293,
+      "sha256": "a7349ca8a103449f1868aeb253a6c4fc09ca24e55796edcb5e3abb841e2ffcce",
       "source_title": "Staff Leave Manager",
       "src": "modules/leave/index.html"
     },
@@ -862,8 +862,8 @@
       "file": "modules/tax/index.html",
       "subtitle": "GST, TDS and statutory compliance due-date operating calendar.",
       "summary": "Indian statutory deadline tracker with compliance status controls.",
-      "bytes": 196782,
-      "sha256": "91ac2b6625d2a79c791d669ac69a58260fc47886c78d453d171196ae34c8764e",
+      "bytes": 209871,
+      "sha256": "a902e09392ddbd2f192844a53a7cea8abe847162681f227324694ca42eda3071",
       "source_title": "Compliance Operating System — Indian Firms v2",
       "src": "modules/tax/index.html"
     },
@@ -877,8 +877,8 @@
       "file": "modules/planning/index.html",
       "subtitle": "Festival targets, pre-season prep checklists and staff leave-blackout windows.",
       "summary": "Plan peak seasons — targets vs QMS actuals, prep checklists and leave-freeze dates.",
-      "bytes": 14990,
-      "sha256": "7ca1fb9e4faf4e2647b22448df46dc84087f36e063c66a5d7bd914b11dd75f2b",
+      "bytes": 19632,
+      "sha256": "ee1ea69367a3ddb2922228e8fca030bd4e085b94813baf5324301a5cd3195b2d",
       "src": "modules/planning/index.html"
     },
     {
@@ -891,8 +891,8 @@
       "file": "modules/etp/index.html",
       "subtitle": "Secure Retail ETP import, verified reports, coverage history and reconciliation controls.",
       "summary": "Reports-owned shell for governed R003, R013, R022 and R025 workflows.",
-      "bytes": 136956,
-      "sha256": "442135d9599103fe58cd1e27de2808fbb9c11d913e845d99467e50c75244c7ae",
+      "bytes": 143205,
+      "sha256": "b36d8b85ef4d40c9e0206e77feabf71cded53eccbc7f42ce81904146b70d20d8",
       "src": "modules/etp/index.html"
     }
   ]

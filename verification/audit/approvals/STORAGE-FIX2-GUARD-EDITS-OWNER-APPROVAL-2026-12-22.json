@@ -1,0 +1,23 @@
+{
+  "format": "SAAGAR_EXTERNAL_GATE_APPROVAL",
+  "schemaVersion": 1,
+  "gateId": "STORAGE-FIX1-FIX2-GUARD-EDITS",
+  "decision": "owner approves the four guard edits needed by Fix 1 and Fix 2, and the commit and push of both fixes to the working branch once the suites are re-run",
+  "state": "approved-by-owner-in-chat",
+  "reviewer": {
+    "displayName": "Sagar",
+    "role": "Owner/Admin"
+  },
+  "receivedAt": "2026-12-22",
+  "approvalEvidence": "owner words in chat, 2026-12-22: \"Yes approved, start V1 wave 1\", in answer to \"Do you approve V1 wave 1, with the four guard edits, and the commit and push of Fix 1 and Fix 2 to the working branch once the suites are re-run?\"",
+  "scope": {
+    "edit1": "capability ledger counts: changed 60 to 67, handler-body-hash-only 35 to 42 (scripts/analyze-modular-capability-delta.mjs), and the same counts with their total 876 to 883 in tests/modular-capability-delta.test.mjs and tests/phase1-shared-spine.test.mjs",
+    "edit2": "tests/svc2-gov-guards.test.mjs T1.2b: Expense page size 177168 to 211299, and the same page record (size and its sha256) in tests/fixtures/service-wave-2/g0-baseline.json, which the same test compares",
+    "edit3": "tests/etp-module-import-ui.test.mjs and tests/etp-module-shell.test.mjs: the one exact save-helper line is exempt from the window.parent ban; the ban text is unchanged",
+    "edit4": "tests/svc2-gov-phase1-amendments.test.mjs: rows A-20 (read-stall limit test line), A-21 and A-22 (the two ETP tests of edit 3)"
+  },
+  "recordedBy": "Claude Code agent. This is a transcription of a chat decision, not a signed attestation, and carries no GitHub identity or package hash.",
+  "signature": null,
+  "githubIdentity": null,
+  "packageHash": null
+}

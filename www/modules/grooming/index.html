@@ -287,11 +287,70 @@ function todayKey() {
   const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');   /* audit: local date — toISOString gave the previous day in IST */
 }
 
+var __grmPends = {};   /* Fix 2: records whose flush failed, by employee+date: {name, sig (ticks), checkedAt, done, fail}; removed when saved, deleted or cleared */
+function __grmSame(r, p, at) { return !!(r && p && r.checkedAt === (at || p.checkedAt) && String(r.name || '').trim().toLowerCase() === String(p.name || '').trim().toLowerCase()); }   /* same employee AND same save time */
+function __grmPrune() { var day = []; try { day = getDay(todayKey()); } catch (e) {} Object.keys(__grmPends).forEach(function (k) { var ok = false; day.forEach(function (r) { if (__grmSame(r, __grmPends[k])) ok = true; }); if (!ok) delete __grmPends[k]; }); }   /* never keep or name a record that no longer exists */
+var __grmDateWait = false;   /* a shell date change that arrived while a save waited */
+function stAfterUnlock() { try { vf(); } catch (e) {} if (__grmDateWait) { __grmDateWait = false; try { applyViewedDate(); } catch (e) {} } }   /* page recomputes its own enable rules */
+
 function saveRecord(record) {
   const key = STORE + record.date;
   const existing = JSON.parse(localStorage.getItem(key) || '[]');
   existing.push(record);
   localStorage.setItem(key, JSON.stringify(existing));
+}
+
+/* DURABILITY (Fix 2): a "Saved" message waits for the real save. Identical text in every module page.
+   The page updates its lists and memory at once; only the success message, the form reset and the modal close wait for stSaved().
+   While a save waits (ST_BUSY > 0):
+   - every WRITE ENTRY FUNCTION of the page must start with "if (stBusy()) return;" (shows "Please wait, saving…", does nothing else);
+   - stLock() also disables every button, select, textarea and input (except hidden ones and the Home button) as a visual hint, and stRelock()
+     (call it at the end of each redraw) disables controls drawn during the wait;
+   - unlock re-enables ONLY the controls stLock disabled; after the success/failure step stSaved() calls the page's optional stAfterUnlock() so the page recomputes its own enable rules and applies deferred events. */
+var ST_MS = 10000, ST_BUSY = 0, ST_HELD = [];
+var ST_FAIL = 'Not saved yet. Keep the app open and try again.', ST_FAIL_CHG = 'Change not saved yet. Keep the app open.', ST_WAIT = 'Please wait, saving…';
+try { if (window.__ST_FLUSH_TIMEOUT_MS) ST_MS = Number(window.__ST_FLUSH_TIMEOUT_MS) || ST_MS; } catch (e) {}   /* test hook: it can only lengthen or shorten the wait */
+function stStore() { try { var p = window.parent && window.parent !== window ? window.parent.SaagarStore : null; return p || null; } catch (e) { return null; } }
+function stWill() {   /* true only when flush() really writes to a file or native store */
+  var p = stStore(); if (!p || typeof p.flush !== 'function') return false;
+  try { if (typeof p._status !== 'function') return true; var s = p._status(); return !!(s && s.hasFS === true); } catch (e) { return true; }
+}
+function stSay(m) { try { if (typeof showToast === 'function') showToast(m); else if (typeof toast === 'function') toast(m); } catch (e) {} }
+function stRun(fn) { try { if (fn) fn(); } catch (e) { try { console.warn('stRun: callback failed (' + (e && e.name) + ')'); } catch (e2) {} } }
+function stWrite(fn) { try { fn(); return true; } catch (e) { return false; } }   /* every write goes through here: false = the write itself failed */
+function stBusy() { if (ST_BUSY > 0) { stSay(ST_WAIT); return true; } return false; }
+function stLock(on) {
+  var i, list, el;
+  if (on) {
+    try { list = document.querySelectorAll('button, select, textarea, input'); } catch (e) { list = []; }
+    for (i = 0; i < list.length; i++) {
+      el = list[i];
+      if (el.disabled || el.id === 'st-v5-home-fab' || el.type === 'hidden') continue;
+      el.disabled = true; ST_HELD.push(el);
+    }
+  } else {
+    while (ST_HELD.length) ST_HELD.pop().disabled = false;
+  }
+}
+function stRelock() { if (ST_BUSY > 0) stLock(true); }
+function stAttempt() {   /* resolves true only if flush() answered true; never rejects; waits at most ST_MS */
+  return new Promise(function (res) {
+    var done = false, t = setTimeout(function () { fin(false); }, ST_MS);
+    function fin(v) { if (done) return; done = true; clearTimeout(t); res(v === true); }
+    try { Promise.resolve(stStore().flush()).then(fin, function () { fin(false); }); } catch (e) { fin(false); }
+  });
+}
+/* stSaved(onOk, onFail, failMsg): call AFTER the write and after the page redrew its list.
+   onOk runs only after flush() answered true (no real store: now, in the same tick). Otherwise failMsg (default ST_FAIL) is shown and onFail runs. */
+function stSaved(onOk, onFail, failMsg) {
+  if (!stWill()) { stRun(onOk); return false; }
+  ST_BUSY++; if (ST_BUSY === 1) stLock(true);
+  stAttempt().then(function (ok) {
+    ST_BUSY--; if (ST_BUSY === 0) stLock(false);
+    if (ok) stRun(onOk); else { stSay(failMsg || ST_FAIL); stRun(onFail); }
+    if (ST_BUSY === 0 && typeof stAfterUnlock === 'function') stRun(stAfterUnlock);   /* after the success/failure step, so a deferred shell event wins over the form reset */
+  });
+  return true;
 }
 
 function getDay(dateStr) {
@@ -343,6 +402,7 @@ document.getElementById('month-picker').value = viewedDate().slice(0,7);
 //  NAV
 // ═══════════════════════════════════════════════════════
 function go(id) {
+  if (stBusy()) return;
   document.querySelectorAll('.sec').forEach(s => s.classList.remove('active'));
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
   document.getElementById(id).classList.add('active');
@@ -422,6 +482,7 @@ function vf() {
 function tryStart() { if (!document.getElementById('startbtn').disabled) startCL(); }
 
 function startCL() {
+  if (stBusy()) return;
   if (isPastView()) { applyReadOnly(); return; }   // VIEW-ONLY: no back-dated check-ins
   const name = document.getElementById('cro-inp').value.trim();
   const g = curGender;
@@ -452,6 +513,7 @@ function startCL() {
 // protects against a 3rd). startCL()/saveCRO() do NOT consult grmNameAvailable, so
 // pre-filling name+gender and starting the checklist is all that's needed.
 function startRecheck(name,gender){
+  if (stBusy()) return;
   if (isPastView()) { applyReadOnly(); return; }
   var inp=document.getElementById('cro-inp'); if(inp) inp.value=name;
   var gx=String(gender||'').toLowerCase().charAt(0);
@@ -463,6 +525,7 @@ function startRecheck(name,gender){
 // Wave-4 'Not checked yet' panel: jump to the CRO Checklist tab with the name
 // pre-filled; onNamePick() auto-sets gender from the master and enables Start.
 function startCheckFor(name){
+  if (stBusy()) return;
   if (isPastView()) return;
   go('cl');
   var inp=document.getElementById('cro-inp'); if(!inp) return;
@@ -472,12 +535,14 @@ function startCheckFor(name){
 }
 
 function changeCRO() {
+  if (stBusy()) return;
   document.getElementById('form-card').style.display = 'block';
   document.getElementById('cl-area').style.display = 'none';
   var __fs=document.getElementById('grm-float-save'); if(__fs) __fs.classList.remove('show');
 }
 
 function tick(el) {
+  if (stBusy()) return;
   const g = curGender;
   const cb = el.querySelector('.clcb');
   const txt = el.querySelector('.cltxt');
@@ -512,13 +577,34 @@ function updateProg() {
 }
 
 function saveCRO() {
+  if (stBusy()) return;
   if (isPastView()) { applyReadOnly(); return; }   // VIEW-ONLY: block back-dated save
+  const __stToday = todayKey();   /* Fix 2: one day value for the whole save (cap check, question, write, remove) */
   const g = curGender;
   const name = document.getElementById('cl-nm').textContent;
   const panel = document.getElementById('cl-'+g);
   if(!panel){ showToast('Please select Male / Female and tick the checklist before saving.'); return; }
+  if (!String(name||'').trim()) { stSay('Please enter the CRO name first.'); return; }   /* Fix 2: a nameless check can never be saved */
+  /* Fix 2: a retry is tied to the record whose flush failed (employee + date + ticks); any other record is a normal full save */
+  var __stSig=''; try{ __stSig=g+'|'+Array.prototype.map.call(panel.querySelectorAll('.clitem'),function(it){ return it.querySelector('.clcb').classList.contains(g==='m'?'cm':'cf')?1:0; }).join(''); }catch(e){}
+  var __stId=String(name||'').trim().toLowerCase()+'|'+__stToday, __stRep=-1;
+  var __stPend=__grmPends[__stId];
+  if (__stPend) {
+    var __stDay=[]; try{ __stDay=getDay(__stToday); }catch(e){}
+    var __stAt=-1; __stDay.forEach(function(r,ix){ if(__grmSame(r,__stPend)) __stAt=ix; });
+    if (__stAt<0) { delete __grmPends[__stId]; }                                                              /* the record is gone: normal full save */
+    else if (__stPend.sig===__stSig) {
+      if (__stPend.old) {   /* P1: a replace was left half done: finish removing the old record first */
+        var __stOi=-1; __stDay.forEach(function(r,ix){ if(__grmSame(r,__stPend,__stPend.old)) __stOi=ix; });
+        if (__stOi>=0 && !stWrite(function(){ deleteRecord(__stToday, __stOi); })) { stSay(ST_FAIL); return; }
+        __stPend.old='';
+      }
+      stSaved(__stPend.done, __stPend.fail); return;
+    }                       /* same record, same ticks: only flush again, no second record */
+    else { __stRep=__stAt; }                                                                                  /* ticks changed, record never confirmed: replace it (new record first, old one second, after all checks) */
+  }
   var __attempt=1;
-  try{ var __k='saagar_grooming_'+todayKey(); var __a=JSON.parse(localStorage.getItem(__k)||'[]'); if(!Array.isArray(__a))__a=[]; var __nm=String(name||'').trim().toLowerCase(); var __cnt=__a.filter(function(r){return r&&String(r.name||'').trim().toLowerCase()===__nm;}).length; if(__cnt>=2){ showToast(name+' already has 2 grooming records today. Maximum is 2 per employee per day.'); return; } __attempt=__cnt+1; }catch(e){}
+  try{ var __k='saagar_grooming_'+__stToday; var __a=JSON.parse(localStorage.getItem(__k)||'[]'); if(!Array.isArray(__a))__a=[]; var __nm=String(name||'').trim().toLowerCase(); var __cnt=__a.filter(function(r){return r&&String(r.name||'').trim().toLowerCase()===__nm;}).length; if(__stRep>=0) __cnt--; if(__cnt>=2){ showToast(name+' already has 2 grooming records today. Maximum is 2 per employee per day.'); return; } __attempt=__cnt+1; }catch(e){}
   const allItems = panel.querySelectorAll('.clitem');
   const cls = g==='m'?'cm':'cf';
 
@@ -539,7 +625,7 @@ function saveCRO() {
   const __actor = grmActor();        // P1-22: accountability stamp (shell staff/role peek)
   const record = {
     name, gender: g, pct, checked, total, items,
-    date: todayKey(),
+    date: __stToday,
     time: now.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}),
     attempt: __attempt,  // Wave-4: 1 = first check of the day, 2 = re-check (existing records with no attempt → treated as 1)
     store: grmStoreCode(name),       // P1-21: 'WLMHW' | 'HEMW' | '' (unresolved → Unassigned)
@@ -550,13 +636,19 @@ function saveCRO() {
   // P1-21: optional human employee code (uid fallback) — conditional assign, never null.
   if (__emp && (__emp.employeeId || __emp.id) != null) record.empId = __emp.employeeId || __emp.id;
 
-  saveRecord(record);
+  if (todayKey() !== __stToday) { stSay(ST_FAIL); return; }   /* the day changed while a question was open: never save into the wrong day */
+  var __stOldAt = (__stRep>=0 && __stDay[__stRep]) ? __stDay[__stRep].checkedAt : '';
+  if (!stWrite(function(){ saveRecord(record); })) { stSay(ST_FAIL); return; }
+  var __stOldLeft = (__stRep>=0 && !stWrite(function(){ deleteRecord(__stToday, __stRep); }));   /* the old unsaved record goes second, so a throwing write never leaves neither */
+  if (!__stOldLeft) delete __grmPends[__stId];   /* Fix 2: a failed write shows the failure, not Saved, and keeps the form */
+  var __stDone = function () {
+  var __stOther=[]; __grmPrune(); Object.keys(__grmPends).forEach(function(k){ if(k!==__stId) __stOther.push(__grmPends[k].name); }); __grmPends={};   /* this flush also made the earlier unsaved checks durable */
   // Wave-4 re-check feedback: a re-check (attempt>=2) that now clears the fail
   // threshold confirms the floor gate will clear; otherwise the normal save toast.
   if (__attempt>=2 && pct>=grmFailPct()) {
-    showToast('✓ Re-check saved — ' + name + ' (' + pct + '%) — floor gate will clear');
+    showToast('✓ Re-check saved — ' + name + ' (' + pct + '%) — floor gate will clear' + (__stOther.length ? ' Earlier check also saved: ' + __stOther.join(', ') + '.' : ''));
   } else {
-    showToast('✓ Saved — ' + name + ' (' + pct + '%)');
+    showToast('✓ Saved — ' + name + ' (' + pct + '%)' + (__stOther.length ? ' Earlier check also saved: ' + __stOther.join(', ') + '.' : ''));
   }
 
   // Reset for next CRO
@@ -569,6 +661,10 @@ function saveCRO() {
   document.getElementById('cl-area').style.display = 'none';
   var __fs=document.getElementById('grm-float-save'); if(__fs) __fs.classList.remove('show');
   try{ fillEmpList(); }catch(e){}
+  };   /* Fix 2: Saved + form reset only after the real save */
+  var __stFail = function () { __grmPends[__stId]={ name:name, sig:__stSig, checkedAt:record.checkedAt, done:__stDone, fail:__stFail }; };
+  if (__stOldLeft) { __stFail(); __grmPends[__stId].old = __stOldAt; stSay(ST_FAIL); return; }   /* P1: the next Save finishes the removal, no third record */
+  stSaved(__stDone, __stFail);
 }
 
 // ═══════════════════════════════════════════════════════
@@ -702,21 +798,30 @@ function renderDaily() {
       <div class="chips">${chips}</div>`;
     container.appendChild(card);
   });
+  stRelock();   /* Fix 2: rows drawn while a save waits are locked too */
 }
 
 function delDay(dateStr, idx) {
+  if (stBusy()) return;
   if (isPastView()) return;                          // VIEW-ONLY: no edits to past data
   if (!confirm('Remove this CRO record?')) return;
-  deleteRecord(dateStr, idx);
-  renderDaily();
+  var __w=stWrite(function(){ deleteRecord(dateStr, idx); });
+  __grmPrune();
+  renderDaily();   /* Fix 2: the list is redrawn at once, so no tap can use a stale row number */
+  if (!__w) { stSay(ST_FAIL_CHG); return; }
+  stSaved(null, null, ST_FAIL_CHG);
 }
 
 function clearDay() {
+  if (stBusy()) return;
   if (isPastView()) return;                          // VIEW-ONLY: no edits to past data
   const dateStr = document.getElementById('day-picker').value;
   if (!confirm('Clear ALL records for ' + dateStr + '?')) return;
-  clearDayData(dateStr);
+  var __w=stWrite(function(){ clearDayData(dateStr); });
+  __grmPrune();
   renderDaily();
+  if (!__w) { stSay(ST_FAIL_CHG); return; }
+  stSaved(null, null, ST_FAIL_CHG);
 }
 
 // Wave-4 'Not checked yet' panel: a muted strip above the per-CRO cards listing
@@ -997,6 +1102,7 @@ window.addEventListener('st-date', function (e) {
     var d = e && e.detail;
     if (stValidDate(d)) window.__stAsOf = d;   // adopt the shell's new view-date
   } catch (err) {}
+  if (ST_BUSY > 0) { __grmDateWait = true; return; }   /* Fix 2: applied right after the save answers */
   applyViewedDate();
 });
 

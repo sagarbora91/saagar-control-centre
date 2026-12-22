@@ -80,7 +80,10 @@ test('module has no direct native, fact, storage, export or parent capability', 
   assert.match(html, /bridge\.etpImportGateway/);
   assert.match(html, /bridge\.etpReadGateway/);
   assert.doesNotMatch(html, /bridge\.etpGateway/);
-  assert.doesNotMatch(html, /SaagarEtp(?:NativeStore|VerifiedReader|ImportRuntime)|readFacts\s*\(|Capacitor\.Plugins|localStorage|indexedDB|window\.parent|parent\.postMessage|navigator\.share|\.download\s*=/);
+  // Fix 2: the one shared save-helper line below may read the parent store; it must be there exactly once, and the ban holds for everything else
+  const SAVE_HELPER = 'function stStore() { try { var p = window.parent && window.parent !== window ? window.parent.SaagarStore : null; return p || null; } catch (e) { return null; } }';
+  assert.equal(html.split(SAVE_HELPER).length, 2, 'the save helper line occurs exactly once');
+  assert.doesNotMatch(html.replace(SAVE_HELPER, ''), /SaagarEtp(?:NativeStore|VerifiedReader|ImportRuntime)|readFacts\s*\(|Capacitor\.Plugins|localStorage|indexedDB|window\.parent|parent\.postMessage|navigator\.share|\.download\s*=/);
 });
 
 test('ETP-3 integration hooks coexist with accessible tab and live-status behavior', () => {

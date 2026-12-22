@@ -25,7 +25,7 @@ var DsrRenderedPolicy=SaagarRenderedComponents.createPolicy({
   'rendersmsubmissions':{handler:'renderSMSubmissions',args:0},'unlockforcorrection':{handler:'unlockForCorrection',args:0},'exportsinglecsv':{handler:'exportSingleCSV',args:0},'resetaudit':{handler:'resetAudit',args:0},
   'submit-audit-reject':{handler:'rejectDsrAudit',args:0},'submit-audit-approve':{handler:'approveDsrAudit',args:0},
   'senddsrdaysummary':{handler:'sendDsrDaySummary',args:0},'exportallcsv':{handler:'exportAllCSV',args:0},'export-today-csv':{handler:'exportTodayCSV',args:0},
-  'addstaff':{handler:'addStaff',args:0},'confirmdeleteall':{handler:'confirmDeleteAll',args:0},'dodeleteall':{handler:'doDeleteAll',args:0},
+  'addstaff':{handler:'addStaff',args:0},'dsrsaveagain':{handler:'dsrSaveAgain',args:0},'confirmdeleteall':{handler:'confirmDeleteAll',args:0},'dodeleteall':{handler:'doDeleteAll',args:0},
   'stwalink':{handler:'openDsrFollowUp',args:1,delegated:true},'markfollowedup':{handler:'markFollowedUp',args:2,delegated:true},
   'visitorpurchase':{handler:'visitorPurchase',args:1,delegated:true},'visitornonpurch':{handler:'visitorNonPurch',args:1,delegated:true},'adjmkt':{handler:'adjMkt',args:2,delegated:true},
   'st-v5-home-fab':null
@@ -138,6 +138,7 @@ var DsrRenderedPolicy=SaagarRenderedComponents.createPolicy({
       <div>
         <div class="hdr-name" id="staff-hdr-name">—</div>
         <div class="hdr-sub" id="staff-hdr-date">—</div>
+        <div class="hdr-sub" id="dsr-save-status" aria-live="polite"></div>
       </div>
     </div>
     <div class="hdr-actions">
@@ -507,6 +508,234 @@ function toast(msg, type='', dur=3000) {
   setTimeout(() => d.remove(), dur + 300);
 }
 
+/* DURABILITY (Fix 2): a "Saved" message waits for the real save. Identical text in every module page.
+   The page updates its lists and memory at once; only the success message, the form reset and the modal close wait for stSaved().
+   While a save waits (ST_BUSY > 0):
+   - every WRITE ENTRY FUNCTION of the page must start with "if (stBusy()) return;" (shows "Please wait, saving…", does nothing else);
+   - stLock() also disables every button, select, textarea and input (except hidden ones and the Home button) as a visual hint, and stRelock()
+     (call it at the end of each redraw) disables controls drawn during the wait;
+   - unlock re-enables ONLY the controls stLock disabled; after the success/failure step stSaved() calls the page's optional stAfterUnlock() so the page recomputes its own enable rules and applies deferred events. */
+var ST_MS = 10000, ST_BUSY = 0, ST_HELD = [];
+var ST_FAIL = 'Not saved yet. Keep the app open and try again.', ST_FAIL_CHG = 'Change not saved yet. Keep the app open.', ST_WAIT = 'Please wait, saving…';
+try { if (window.__ST_FLUSH_TIMEOUT_MS) ST_MS = Number(window.__ST_FLUSH_TIMEOUT_MS) || ST_MS; } catch (e) {}   /* test hook: it can only lengthen or shorten the wait */
+function stStore() { try { var p = window.parent && window.parent !== window ? window.parent.SaagarStore : null; return p || null; } catch (e) { return null; } }
+function stWill() {   /* true only when flush() really writes to a file or native store */
+  var p = stStore(); if (!p || typeof p.flush !== 'function') return false;
+  try { if (typeof p._status !== 'function') return true; var s = p._status(); return !!(s && s.hasFS === true); } catch (e) { return true; }
+}
+function stSay(m) { try { if (typeof showToast === 'function') showToast(m); else if (typeof toast === 'function') toast(m); } catch (e) {} }
+function stRun(fn) { try { if (fn) fn(); } catch (e) { try { console.warn('stRun: callback failed (' + (e && e.name) + ')'); } catch (e2) {} } }
+function stWrite(fn) { try { fn(); return true; } catch (e) { return false; } }   /* every write goes through here: false = the write itself failed */
+function stBusy() { if (ST_BUSY > 0) { stSay(ST_WAIT); return true; } return false; }
+function stLock(on) {
+  var i, list, el;
+  if (on) {
+    try { list = document.querySelectorAll('button, select, textarea, input'); } catch (e) { list = []; }
+    for (i = 0; i < list.length; i++) {
+      el = list[i];
+      if (el.disabled || el.id === 'st-v5-home-fab' || el.type === 'hidden') continue;
+      el.disabled = true; ST_HELD.push(el);
+    }
+  } else {
+    while (ST_HELD.length) ST_HELD.pop().disabled = false;
+  }
+}
+function stRelock() { if (ST_BUSY > 0) stLock(true); }
+function stAttempt() {   /* resolves true only if flush() answered true; never rejects; waits at most ST_MS */
+  return new Promise(function (res) {
+    var done = false, t = setTimeout(function () { fin(false); }, ST_MS);
+    function fin(v) { if (done) return; done = true; clearTimeout(t); res(v === true); }
+    try { Promise.resolve(stStore().flush()).then(fin, function () { fin(false); }); } catch (e) { fin(false); }
+  });
+}
+/* stSaved(onOk, onFail, failMsg): call AFTER the write and after the page redrew its list.
+   onOk runs only after flush() answered true (no real store: now, in the same tick). Otherwise failMsg (default ST_FAIL) is shown and onFail runs. */
+function stSaved(onOk, onFail, failMsg) {
+  if (!stWill()) { stRun(onOk); return false; }
+  ST_BUSY++; if (ST_BUSY === 1) stLock(true);
+  stAttempt().then(function (ok) {
+    ST_BUSY--; if (ST_BUSY === 0) stLock(false);
+    if (ok) stRun(onOk); else { stSay(failMsg || ST_FAIL); stRun(onFail); }
+    if (ST_BUSY === 0 && typeof stAfterUnlock === 'function') stRun(stAfterUnlock);   /* after the success/failure step, so a deferred shell event wins over the form reset */
+  });
+  return true;
+}
+/* DSR Fix 2: autosave status and explicit actions (DSR only; the helper above is unchanged and is not called by DSR).
+   - Typing (opening/closing counts, task counts and note, marketing +/-, cleaning tick) never locks a field.
+     It writes on the 300 ms debounce. A quiet line under the date says "Saving…", then "Saved" only after a
+     flush() that started after the newest write answered true; otherwise the failure text, shown as a warning.
+     Only the newest attempt may set the line (DSR_SEQ). Typing asks for at most one flush per DSR_GAP (2 s);
+     while one is in flight no new one starts, one follow-up is queued instead (DSR_Q).
+   - Explicit actions (sale, visitor, in/out, delete, photo, submit, audit, unlock, staff, follow-up, Exit)
+     use the busy gate: stBusy() first, write (this also writes any pending debounced typing, because the
+     cached record is the same object), then dsrSaved(): lock, one flush, success step only on true.
+     A flush that passes the 10 s limit shows the failure text but is kept (DSR_BG): if it answers true later
+     the failure turns into success, and a flush-only retry waits for that same flush instead of a new one.
+   - Unconfirmed results (DSR_UNCONF, page memory only): a submit, approve/reject, reset or unlock whose save
+     did not answer true is drawn as "Not saved yet" everywhere it shows, until a flush that started after
+     that write answers true (dsrConfirm).
+   - Delete-all runs inside bulkAsync: flush() answers false there by design, so success is the value
+     bulkAsync resolves to (true only). While the bulk runs dsrBulkHold() keeps the page busy and
+     _writeRecNow() refuses every record write (DSR_BULK). */
+var DSR_SEQ = 0, DSR_BULK = false, DSR_HELD_DATE = null, DSR_AUTH = false, DSR_PHOTO_Q = null;
+var DSR_FS = 0, DSR_UNCONF = {}, DSR_BG = null, DSR_GAP = 2000;
+var DSR_Q = { busy: false, again: false, last: 0, timer: null };
+try { if (window.__DSR_QUIET_GAP_MS !== undefined) DSR_GAP = Math.max(0, Number(window.__DSR_QUIET_GAP_MS) || 0); } catch (e) {}   /* test hook */
+function dsrNow() { return new Date().getTime(); }
+function dsrStatus(t, warn) {
+  try {
+    var s = document.getElementById('dsr-save-status'); if (!s) return;
+    s.textContent = t;
+    if (s.style) { s.style.color = warn ? '#b42318' : ''; s.style.fontWeight = warn ? '700' : ''; }
+  } catch (e) {}
+}
+function dsrFlush() {   /* one real flush: { s: its number, p: promise of true/false that never rejects } */
+  var s = ++DSR_FS, p;
+  try { p = Promise.resolve(stStore().flush()).then(function (v) { return v === true; }, function () { return false; }); }
+  catch (e) { p = Promise.resolve(false); }
+  return { s: s, p: p, late: null, watched: false };
+}
+function dsrMark(key, kind, need) { DSR_UNCONF[key] = { kind: kind, need: need }; }
+function dsrUnconf(key) { return DSR_UNCONF.hasOwnProperty(key) ? DSR_UNCONF[key] : null; }
+function dsrSubUnconf(rec) { var m = rec && rec.submitted ? dsrUnconf(recKey(rec.date, rec.staffName)) : null; return !!(m && m.kind === 'submit'); }
+function dsrConfirm(s) {   /* flush number s answered true: every write made before it started is durable */
+  var k, out = [];
+  for (k in DSR_UNCONF) if (DSR_UNCONF.hasOwnProperty(k) && DSR_UNCONF[k].need <= s) out.push(k);
+  for (k = 0; k < out.length; k++) delete DSR_UNCONF[out[k]];
+  return out;
+}
+function dsrRefreshMarks(keys) {   /* redraw the views that showed a mark that is now confirmed */
+  if (!keys || !keys.length) return;
+  try {
+    if (st.screen === 'sm') { renderSMSubmissions(); if (st.smTab === 'audit') renderSMAudit(); }
+    else if (st.screen === 'staff' && st.staffName && keys.indexOf(recKey(st.date, st.staffName)) >= 0) {
+      if (st.tab === 'daystart' || st.tab === 'closing' || st.tab === 'opening') renderCurrentTab(); else updateProgress();
+    }
+  } catch (e) {}
+}
+function dsrAuditBanner(r) {   /* SM detail: a decision whose save has not answered true is marked, with a flush-only retry */
+  var m = r ? dsrUnconf(recKey(r.date, r.staffName)) : null;
+  if (!m) return '';
+  var what = m.kind === 'audit' ? 'The approval or rejection below' : m.kind === 'reset' ? 'The audit reset' : m.kind === 'unlock' ? 'The unlock' : 'The CRO\'s submit';
+  return '<div class="missing-list" style="color:#b42318"><strong>Not saved yet.</strong> ' + what + ' is not saved on this device yet. Keep the app open.'
+    + (isFinite(m.need) ? ' <button data-action="dsrsaveagain" class="btn btn-primary btn-sm" onclick="dsrSaveAgain()">Save again</button>' : '') + '</div>';
+}
+function dsrSaveAgain() {   /* flush only: nothing new is written, so no Owner PIN is needed */
+  if (stBusy()) return;
+  dsrSaved(function () { toast('Saved', 'ok'); }, null, null, { again: true, late: 'Earlier change saved.' });
+}
+function dsrSavedLine(my) {   /* N1: "Saved" only for the newest attempt AND when no typing is still inside its 300 ms debounce */
+  if (my === DSR_SEQ && _recSaveTimer === null) dsrStatus('Saved');
+}
+function dsrPending() { DSR_SEQ++; dsrStatus('Saving…'); }   /* typing: a write is waiting for the 300 ms debounce */
+function dsrQuiet(wrote) {   /* typing: after the write itself; wrote === false = the write failed, null = nothing written (read-only) */
+  DSR_SEQ++;
+  if (wrote === null) { dsrStatus(''); return; }
+  if (wrote === false) { dsrStatus(ST_FAIL, true); return; }
+  if (!stWill()) { dsrStatus('Saved'); return; }
+  dsrStatus('Saving…');
+  dsrQKick();
+}
+function dsrQKick() {   /* at most one typing flush in flight, at most one per DSR_GAP; later edits queue one follow-up */
+  if (DSR_Q.busy) { DSR_Q.again = true; return; }
+  if (DSR_Q.timer !== null) return;
+  var wait = DSR_Q.last + DSR_GAP - dsrNow();
+  if (wait <= 0) { dsrQRun(); return; }
+  DSR_Q.timer = setTimeout(function () { DSR_Q.timer = null; dsrQRun(); }, wait);
+}
+function dsrQRun() {
+  var my = DSR_SEQ, f = dsrFlush(), settled = false, shown = false;
+  DSR_Q.busy = true; DSR_Q.again = false; DSR_Q.last = dsrNow();
+  var t = setTimeout(function () { if (!shown) { shown = true; if (my === DSR_SEQ) dsrStatus(ST_FAIL, true); } }, ST_MS);
+  var cap = setTimeout(function () { end(false); }, ST_MS * 3);   /* a flush that never settles cannot stop autosave for good */
+  function end(ok) {
+    if (settled) return; settled = true; clearTimeout(t); clearTimeout(cap); DSR_Q.busy = false;
+    var cleared = ok ? dsrConfirm(f.s) : [];
+    if (ok) dsrSavedLine(my); else if (my === DSR_SEQ) dsrStatus(ST_FAIL, true);   /* a late true turns the line into "Saved" */
+    dsrRefreshMarks(cleared);
+    if (DSR_Q.again) dsrQKick();
+  }
+  f.p.then(end);
+}
+/* dsrSaved(onOk, onFail, failMsg, o): explicit actions; call AFTER the write and the list redraw.
+   o.mark = [key, kind] marks the result unconfirmed on failure; o.again = flush only (nothing new was written);
+   o.late = the toast if a timed-out flush answers true later (for example "Earlier sale saved."). */
+function dsrSaved(onOk, onFail, failMsg, o) {
+  o = o || {};
+  var my = ++DSR_SEQ;
+  if (!stWill()) { dsrStatus('Saved'); stRun(onOk); return false; }
+  dsrStatus('Saving…');
+  ST_BUSY++; if (ST_BUSY === 1) stLock(true);
+  var f = (o.again && DSR_BG) ? DSR_BG : dsrFlush(), done = false;
+  f.late = null;   /* an adopted background flush answers to this attempt only */
+  var t = setTimeout(function () { fin(false, true); }, ST_MS);
+  function fin(ok, timedOut) {
+    if (done) return; done = true; clearTimeout(t);
+    ST_BUSY--; if (ST_BUSY === 0) stLock(false);
+    var cleared = [];
+    if (ok) {
+      if (DSR_BG === f) DSR_BG = null;
+      cleared = dsrConfirm(f.s);
+      dsrSavedLine(my);
+      stRun(onOk);
+    } else {
+      if (o.mark) dsrMark(o.mark[0], o.mark[1], f.s);
+      if (my === DSR_SEQ) dsrStatus(ST_FAIL, true);
+      stSay(failMsg || ST_FAIL); stRun(onFail);
+      if (timedOut) dsrKeep(f, my, o.late);
+    }
+    dsrRefreshMarks(cleared);
+    if (ST_BUSY === 0 && typeof stAfterUnlock === 'function') stRun(stAfterUnlock);
+  }
+  f.p.then(function (v) { fin(v, false); });
+  return true;
+}
+function dsrKeep(f, my, what) {   /* keep waiting for a flush that passed the time limit */
+  DSR_BG = f; f.late = { my: my, what: what || 'Earlier change saved.' };
+  if (f.watched) return;
+  f.watched = true;
+  f.p.then(function (v) {
+    if (DSR_BG === f) DSR_BG = null;
+    var L = f.late; f.late = null;
+    if (!v || !L) return;
+    /* N2/N3: a late true never runs the old success step (no sheet close, tab jump, form reset or Exit):
+       it clears the unconfirmed marks and says what was saved */
+    var cleared = dsrConfirm(f.s);
+    dsrSavedLine(L.my);
+    toast(L.what, 'ok');
+    dsrRefreshMarks(cleared);
+  });
+}
+function dsrWritePending() {   /* write pending debounced typing now, without a flush of its own */
+  if (_recSaveTimer !== null) { clearTimeout(_recSaveTimer); _recSaveTimer = null; }
+  return _recCache.rec ? _writeRecNow(_recCache.rec) : null;
+}
+function dsrPhotoApply(n, data) {   /* a photo read while a save waits is queued and added after the answer */
+  if (ST_BUSY > 0) { DSR_PHOTO_Q = { n: n, data: data }; toast('Photo ' + n + ' will be added when the current save finishes.', 'warn'); return; }
+  var rec = getRecord();
+  if (rec.submitted || isPastView()) return;
+  var cp = rec.cleaning['cp' + n];
+  cp.photo = data; cp.time = nowTime(); cp.done = true;
+  var wrote = saveRec(rec); renderCleaning(); updateProgress();
+  if (wrote === false) { dsrQuiet(false); return; }
+  dsrSaved(function () { toast('Checkpoint ' + n + ' photo saved', 'ok'); }, null, null, { late: 'Earlier checkpoint ' + n + ' photo saved.' });
+}
+function dsrHide() {   /* N4: pagehide / hidden: write pending typing and ask for a flush at once, whatever the 2 s gap says */
+  flushRec();
+  if (DSR_BULK || !stWill()) return;
+  if (DSR_Q.timer !== null) { clearTimeout(DSR_Q.timer); DSR_Q.timer = null; }
+  dsrQRun();
+}
+function dsrBulkHold(on) {   /* delete-all: block every other page write for the whole bulk run */
+  if (on) { DSR_BULK = true; ST_BUSY++; if (ST_BUSY === 1) stLock(true); return; }
+  DSR_BULK = false; ST_BUSY--;
+  if (ST_BUSY === 0) { stLock(false); if (typeof stAfterUnlock === 'function') stRun(stAfterUnlock); }
+}
+function stAfterUnlock() {   /* after a wait: a queued photo first (it belongs to the day on screen), then a held shell date change */
+  if (DSR_PHOTO_Q) { var q = DSR_PHOTO_Q; DSR_PHOTO_Q = null; dsrPhotoApply(q.n, q.data); }
+  if (ST_BUSY === 0 && DSR_HELD_DATE) { var d = DSR_HELD_DATE.d; DSR_HELD_DATE = null; applyViewDate(d); }
+}
+
 /* ── STORAGE ── */
 function recKey(date, name) { return SK_DSR + date + '_' + name.replace(/\s+/g,'_'); }
 function blankRecord(date, name, role) {
@@ -626,10 +855,12 @@ function _writeFollowUpFlag(date, refKey){
   }catch(e){ return false; }
 }
 function markFollowedUp(date, refKey){
+  if (stBusy()) return;
+  flushRec();   // Fix 2: pending typing is written first, so the flush below covers it too
   var ok=_writeFollowUpFlag(date, refKey);
-  if(ok){ toast('Marked as contacted','ok'); }
-  else { toast('Could not update — entry no longer found','err'); }
   renderDayStart();
+  if(ok){ dsrSaved(function(){ toast('Marked as contacted','ok'); }, null, ST_FAIL_CHG, { late: 'Earlier follow-up mark saved.' }); }
+  else { toast('Could not update — entry no longer found','err'); }
 }
 function openDsrFollowUp(url){
   stWaLink(url,'dsr-nonbuyer-followup','promotional-customer-message');
@@ -690,18 +921,22 @@ function _mergeBridgeRows(rec) {
 function _writeRecNow(rec) {
   // Hard guard: never write while viewing the past, and never persist the
   // read-only placeholder. This is the single most important correctness rule.
-  if (isReadOnlyDate(rec && rec.date) || (rec && rec._noRecord)) return;
+  if (isReadOnlyDate(rec && rec.date) || (rec && rec._noRecord)) return null;
+  if (typeof DSR_BULK !== 'undefined' && DSR_BULK) return false;   // Fix 2: no record write while delete-all runs in bulkAsync
   _mergeBridgeRows(rec);
   try { localStorage.setItem(recKey(rec.date, rec.staffName), JSON.stringify(rec)); } catch(e) {
     toast('Storage error — data may not be saved!','err');
+    return false;
   }
+  return true;   // Fix 2: true = written (not yet durable), false = failed, null = nothing to write
 }
 /* Flush any pending debounced write immediately. Safe to call anytime; uses the
    cached record's OWN date/name so it always targets the correct storage key
    even if st.date has since changed. */
 function flushRec() {
-  if (_recSaveTimer !== null) { clearTimeout(_recSaveTimer); _recSaveTimer = null; }
-  if (_recCache.rec) _writeRecNow(_recCache.rec);
+  var had = _recSaveTimer !== null;
+  if (had) { clearTimeout(_recSaveTimer); _recSaveTimer = null; }
+  if (_recCache.rec) { var w = _writeRecNow(_recCache.rec); if (had && typeof dsrQuiet === 'function') dsrQuiet(w); }   // Fix 2: pending typing also asks for the real save
 }
 function getRecord() {
   const k = recKey(st.date, st.staffName);
@@ -739,6 +974,7 @@ function rehydrateBridgeRows() {
       else if (st.tab === 'sales') renderSales();
       else if (st.tab === 'nonpurch') renderNonPurch();
       updateProgress();
+      stRelock();   // Fix 2: rows drawn during a save wait stay locked
     }
   } catch(e) {}
 }
@@ -760,7 +996,7 @@ window.addEventListener('storage', function(e){
 function saveRec(rec) {
   if (rec && !rec._noRecord) _recCache = { key: recKey(rec.date, rec.staffName), rec };
   if (_recSaveTimer !== null) { clearTimeout(_recSaveTimer); _recSaveTimer = null; }
-  _writeRecNow(rec);
+  return _writeRecNow(rec);
 }
 /* PERF: debounced whole-record save for high-frequency typing handlers. The
    record stays live in the cache; the (stringify + setItem) is coalesced to one
@@ -770,7 +1006,8 @@ function scheduleRecSave(rec) {
   if (isReadOnlyDate(rec && rec.date) || (rec && rec._noRecord)) return;
   _recCache = { key: recKey(rec.date, rec.staffName), rec };
   if (_recSaveTimer !== null) clearTimeout(_recSaveTimer);
-  _recSaveTimer = setTimeout(() => { _recSaveTimer = null; _writeRecNow(rec); }, 300);
+  if (typeof dsrPending === 'function') dsrPending();   // Fix 2: quiet "Saving…", never "Saved" before the real save
+  _recSaveTimer = setTimeout(function () { _recSaveTimer = null; var w = _writeRecNow(rec); if (typeof dsrQuiet === 'function') dsrQuiet(w); }, 300);
 }
 /* Audit fix dsr-bug-05: aggregation queries (Submissions list, Dashboard, CSV export) parse
    EVERY in-range DSR record, and each cleaning checkpoint stores a full base64 data-URL photo
@@ -889,6 +1126,7 @@ function showScreen(id) {
   st.screen = id;
 }
 function goStaffTab(tab) {
+  if (stBusy()) return;
   st.tab = tab;
   document.querySelectorAll('#staff-tnav .tab-btn').forEach(b => b.classList.remove('active'));
   el('stbtn-'+tab)?.classList.add('active');
@@ -898,6 +1136,7 @@ function goStaffTab(tab) {
   renderCurrentTab();
 }
 function goSMTab(tab) {
+  if (stBusy()) return;
   st.smTab = tab;
   document.querySelectorAll('#sm-tnav .tab-btn').forEach(b => b.classList.remove('active'));
   el('smtbtn-'+tab)?.classList.add('active');
@@ -917,6 +1156,7 @@ function setLoginRole(role) {
   if (role==='sm') setTimeout(() => el('sm-pw-inp').focus(), 80);
 }
 function loginStaff() {
+  if (typeof stBusy === 'function' && stBusy()) return;
   const name = el('staff-name-inp').value.trim();
   const role = el('staff-role-sel').value;
   if (!name) { el('staff-name-inp').classList.add('err'); el('login-err').textContent='Please enter your name.'; return; }
@@ -932,6 +1172,7 @@ function loginStaff() {
   enterStaffPanel();
 }
 function loginSM() {
+  if (stBusy()) return;
   flushRec(); // ensure any pending staff edit is persisted before SM reads records
   if (!smPassOk(el('sm-pw-inp').value)) {
     el('login-err').textContent = 'Incorrect password.';
@@ -941,13 +1182,20 @@ function loginSM() {
   showScreen('sm'); goSMTab('submissions');
 }
 function logout() {
-  flushRec(); // persist any pending debounced edit before leaving the panel
-  stopBridgeRehydrate();   /* Audit fix dsr-bug-03: stop the live re-hydrate poll when leaving the panel */
-  _recCache = { key: null, rec: null }; // drop the in-memory record on logout
-  showScreen('login');
-  el('staff-name-inp').value=''; el('sm-pw-inp').value='';
-  el('login-err').textContent='';
-  st.staffName = ''; st.auditRec = null; st.auditKey = null;
+  if (stBusy()) return;
+  var wrote = dsrWritePending(); // persist any pending debounced edit before leaving the panel
+  /* Fix 2 (L1): Exit leaves only after the real save answered true; otherwise the failure text shows and the panel stays */
+  if (wrote === false) { dsrStatus(ST_FAIL, true); toast(ST_FAIL, 'err'); return; }
+  var leave = function () {
+    stopBridgeRehydrate();   /* Audit fix dsr-bug-03: stop the live re-hydrate poll when leaving the panel */
+    _recCache = { key: null, rec: null }; // drop the in-memory record on logout
+    showScreen('login');
+    el('staff-name-inp').value=''; el('sm-pw-inp').value='';
+    el('login-err').textContent='';
+    st.staffName = ''; st.auditRec = null; st.auditKey = null;
+  };
+  if (stWill()) stSay(ST_WAIT);
+  dsrSaved(leave, null, null, { late: 'Earlier changes saved. Tap Exit again to leave.' });
 }
 
 /* ── STAFF ENTRY ── */
@@ -960,6 +1208,7 @@ function enterStaffPanel() {
   el('staff-hdr-name').textContent = st.staffName;
   updateStaffHeaderDate();
   el('staff-role-badge').textContent = st.role.toUpperCase();
+  DSR_SEQ++; dsrStatus('');   // Fix 2: a new panel starts with an empty save line (an older answer cannot write into it)
   showScreen('staff');
   goStaffTab('daystart');
   updateProgress();   /* initialise the header completion meter on panel entry */
@@ -1047,6 +1296,7 @@ function dsrD4NoSalesAck(rec) {
   return (typeof ack.at === 'string' && ack.at.length > 0) ? ack : null;
 }
 function dsrD4ToggleNoSales() {
+  if (stBusy()) return;
   const rec = getRecord();
   if (rec.submitted || isPastView()) return;
   if (Array.isArray(rec.sales) && rec.sales.length) {
@@ -1056,9 +1306,11 @@ function dsrD4ToggleNoSales() {
   rec.d4NoSales = dsrD4NoSalesAck(rec)
     ? null
     : { at: nowTime(), by: rec.staffName || '' };
-  saveRec(rec);
+  var wrote = saveRec(rec);
   renderSales();
   updateProgress();
+  if (wrote === false) { dsrQuiet(false); return; }
+  dsrSaved(null, null, ST_FAIL_CHG, { late: 'Earlier no-sales confirmation saved.' });
 }
 function dsrD4Summary(rec) {
   const api = dsrD4PolicyApi();
@@ -1093,6 +1345,7 @@ function dsrD4Summary(rec) {
 /* S05 (U04-F10): a submitted day already passed the submit gate, so the meter reads complete. Display only. */
 function dsrD4SealSummary(rec, s) {
   if (!rec || rec.submitted !== true || !s || !s.status) return s;
+  if (typeof dsrSubUnconf === 'function' && dsrSubUnconf(rec)) return s;   // Fix 2: a submit not saved yet does not seal the meter
   const status = {}; let total = 0;
   Object.keys(s.status).forEach(id => { const v = s.status[id]; if (v === 'not_applicable') status[id] = v; else { status[id] = 'complete'; total++; } });
   return { status, done: total, total, percent: total ? 100 : 0 };
@@ -1141,13 +1394,13 @@ function renderDayStart() {
           <div class="card-icon ci-navy"><svg viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5" stroke="currentColor" stroke-width="1.5"/><path d="M8 5v3l2 1.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div>
           Staff Info
         </div>
-        ${rec.submitted ? '<span class="badge badge-green"><svg viewBox="0 0 16 16" fill="none"><path d="M3 8l4 4 6-7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg> Submitted</span>' : ''}
+        ${rec.submitted ? (dsrSubUnconf(rec) ? '<span class="badge badge-amber">Submit not saved yet</span>' : '<span class="badge badge-green"><svg viewBox="0 0 16 16" fill="none"><path d="M3 8l4 4 6-7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg> Submitted</span>') : ''}
       </div>
       <div class="info-row"><span class="info-key">Name</span><span class="info-val">${esc(rec.staffName)}</span></div>
       <div class="info-row"><span class="info-key">Role</span><span class="info-val">${rec.role.toUpperCase()}</span></div>
       <div class="info-row"><span class="info-key">Date</span><span class="info-val">${fmtDate(rec.date)}</span></div>
       <div class="info-row"><span class="info-key">Login Time</span><span class="info-val" style="font-family:'DM Mono',monospace">${rec.loginTime}</span></div>
-      ${rec.submitted ? `<div class="info-row"><span class="info-key">Submitted At</span><span class="info-val" style="font-family:'DM Mono',monospace">${rec.submitTime}</span></div>` : ''}
+      ${rec.submitted ? (dsrSubUnconf(rec) ? '<div class="info-row"><span class="info-key">Submitted At</span><span class="info-val" style="color:#b42318;font-weight:700">Not saved yet</span></div>' : `<div class="info-row"><span class="info-key">Submitted At</span><span class="info-val" style="font-family:'DM Mono',monospace">${rec.submitTime}</span></div>`) : ''}
     </div>
     <div class="card">
       <div class="card-hdr">
@@ -1179,7 +1432,7 @@ function renderOpening() {
           <div class="card-icon ci-navy"><svg viewBox="0 0 16 16" fill="none"><path d="M3 13V6l5-4 5 4v7H3z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><rect x="6" y="9" width="4" height="4" rx=".5" stroke="currentColor" stroke-width="1.3"/></svg></div>
           Opening Stock
         </div>
-        ${locked ? '<span class="badge badge-green">Locked</span>' : ''}
+        ${locked ? (dsrSubUnconf(rec) ? '<span class="badge badge-amber">Submit not saved yet</span>' : '<span class="badge badge-green">Locked</span>') : ''}
       </div>
       ${activeGroups().map((g, gi) =>`
         <div class="accordion-header">${g.short}</div>
@@ -1204,6 +1457,7 @@ function renderOpening() {
     </div>`;
 }
 function updOpening(cat, val) {
+  if (typeof stBusy === 'function' && stBusy()) return;
   const rec = getRecord();
   if (rec.submitted || isPastView()) return;
   const clean = cleanStockCount(val);
@@ -1295,19 +1549,24 @@ function showIOModal() {
   openModal();
 }
 function logOut() {
+  if (stBusy()) return;
   const reason = el('io-reason-sel')?.value || '';
   const rec = getRecord();
   if (rec.submitted || isPastView()) return;
   rec.inout.push({ type: 'out', time: nowTime(), reason });
-  saveRec(rec); closeModal(); renderInOut(); updateProgress();
-  toast('Marked out of store','warn');
+  var wrote = saveRec(rec); renderInOut(); updateProgress();
+  if (wrote === false) { closeModal(); dsrQuiet(false); return; }
+  /* the confirm sheet closes after the answer; on failure it closes too (the entry is already in the log, so a second Confirm would add a second "out") */
+  dsrSaved(function(){ closeModal(); toast('Marked out of store','warn'); }, closeModal, null, { late: 'Earlier "out of store" entry saved.' });
 }
 function logIn() {
+  if (stBusy()) return;
   const rec = getRecord();
   if (rec.submitted || isPastView()) return;
   rec.inout.push({ type: 'in', time: nowTime(), reason: '' });
-  saveRec(rec); renderInOut(); updateProgress();
-  toast('Marked back in store','ok');
+  var wrote = saveRec(rec); renderInOut(); updateProgress();
+  if (wrote === false) { dsrQuiet(false); return; }
+  dsrSaved(function(){ toast('Marked back in store','ok'); }, null, null, { late: 'Earlier "back in store" entry saved.' });
 }
 
 /* ══════════════════════════════════════
@@ -1360,6 +1619,7 @@ function findVisitor(rec, sourceRef){
   return arr.filter(v => v && String(v.sourceRef)===k)[0] || null;
 }
 function visitorPurchase(sourceRef){
+  if (typeof stBusy === 'function' && stBusy()) return;
   if (isPastView()) return;
   const rec = getRecord();
   const v = findVisitor(rec, sourceRef);
@@ -1376,11 +1636,14 @@ function visitorPurchase(sourceRef){
       type:'sale', source:'qms-visitor', sourceRef:v.sourceRef, _confirmed:false
     });
   }
-  saveRec(rec);
-  toast('Marked as purchase — fill the bill & amount','ok');
-  goStaffTab('sales');
+  var wrote = saveRec(rec);
+  renderVisitors(); updateProgress();
+  var done = function(){ toast('Marked as purchase — fill the bill & amount','ok'); goStaffTab('sales'); };
+  if (wrote === false) { if (typeof dsrQuiet === 'function') dsrQuiet(false); return; }
+  if (typeof dsrSaved === 'function') dsrSaved(done, null, null, { late: 'Earlier walk-in marked as purchase saved.' }); else done();
 }
 function visitorNonPurch(sourceRef){
+  if (typeof stBusy === 'function' && stBusy()) return;
   if (isPastView()) return;
   const rec = getRecord();
   const v = findVisitor(rec, sourceRef);
@@ -1395,9 +1658,11 @@ function visitorNonPurch(sourceRef){
       reason:'non-purchase', source:'qms-visitor', sourceRef:v.sourceRef, _confirmed:false
     });
   }
-  saveRec(rec);
-  toast('Marked as non-purchase','ok');
+  var wrote = saveRec(rec);
   renderVisitors(); updateProgress();
+  var done = function(){ toast('Marked as non-purchase','ok'); };
+  if (wrote === false) { if (typeof dsrQuiet === 'function') dsrQuiet(false); return; }
+  if (typeof dsrSaved === 'function') dsrSaved(done, null, null, { late: 'Earlier walk-in marked as non-purchase saved.' }); else done();
 }
 
 /* ══════════════════════════════════════
@@ -1473,6 +1738,7 @@ function showSaleModal(idx) {
   openModal();
 }
 function saveSale(idx) {
+  if (typeof stBusy === 'function' && stBusy()) return;
   if (isPastView()) { closeModal(); return; }
   const billNo = el('s-bill').value.trim();
   const amount = el('s-amt').value;
@@ -1504,17 +1770,28 @@ function saveSale(idx) {
   // (never block or merge — same-amount sales can be legitimate).
   var dupQms = (idx === null) && Array.isArray(rec.sales) && rec.sales.some(function(s){ return s && s.source === 'qms' && (+s.amount) === (+amount); });
   if (idx !== null) rec.sales[idx] = entry; else rec.sales.push(entry);
-  saveRec(rec); closeModal(); renderSales();
+  var wrote = saveRec(rec); renderSales();
+  /* Fix 2: the sheet stays open until the real save answers. After a failure it is redrawn as "Edit" of the row
+     already in the list, so Save again updates that row (no second bill, no "already entered" refusal). */
+  var again = function(){ var at = rec.sales.indexOf(entry); if (at >= 0 && rec === getRecord()) showSaleModal(at); };
+  var done = function(){
+    closeModal();
   if (dupQms) toast('Saved. Note: a QMS auto-sale of \u20b9' + (+amount).toLocaleString('en-IN') + ' is already logged today \u2014 if this is the same sale, delete one.','warn');
   else if (entry.source === 'qms-visitor') toast('Sale saved — Queue Management will flag this lead for the SM to confirm & close','ok');
   else toast('Sale saved','ok');
+  };
+  if (wrote === false) { if (typeof dsrQuiet === 'function') dsrQuiet(false); again(); return; }
+  if (typeof dsrSaved === 'function') dsrSaved(done, again, null, { late: 'Earlier sale (bill ' + esc(billNo) + ') saved.' }); else done();
 }
 function deleteSale(i) {
+  if (stBusy()) return;
   if (isPastView()) return;
   const rec = getRecord();
   if (rec.sales[i] && rec.sales[i].source==='qms') { toast('This sale came from Queue Management and is locked — edit it there.','warn'); return; }
   if (!confirm('Remove this sale entry?')) return;
-  rec.sales.splice(i,1); saveRec(rec); renderSales();
+  rec.sales.splice(i,1); var wrote = saveRec(rec); renderSales(); updateProgress();
+  if (wrote === false) { dsrQuiet(false); return; }
+  dsrSaved(null, null, ST_FAIL_CHG, { late: 'Earlier sale removal saved.' });
 }
 
 /* ══════════════════════════════════════
@@ -1569,6 +1846,7 @@ function showNPModal(idx) {
   openModal();
 }
 function saveNP(idx) {
+  if (typeof stBusy === 'function' && stBusy()) return;
   if (isPastView()) { closeModal(); return; }
   const mobile = el('np-mobile').value.trim();
   if (mobile && (mobile.replace(/\D/g,'').length < 6 || !/^[0-9+\-\s]{6,15}$/.test(mobile))) { el('np-mobile').classList.add('err'); toast('Enter a valid mobile number','err'); return; }
@@ -1581,13 +1859,20 @@ function saveNP(idx) {
     followedUp: prevRow ? (prevRow.followedUp===true) : false,
     _fuRef: (prevRow && prevRow._fuRef) ? prevRow._fuRef : ('np_'+rec.date+'_'+Math.random().toString(36).slice(2,9)) };
   if (idx!==null) rec.nonpurch[idx]=entry; else rec.nonpurch.push(entry);
-  saveRec(rec); closeModal(); renderNonPurch();
-  toast('Visitor logged','ok');
+  var wrote = saveRec(rec); renderNonPurch();
+  /* Fix 2: as saveSale: the sheet waits for the real save; after a failure it edits the row already in the list */
+  var again = function(){ var at = rec.nonpurch.indexOf(entry); if (at >= 0 && rec === getRecord()) showNPModal(at); };
+  var done = function(){ closeModal(); toast('Visitor logged','ok'); };
+  if (wrote === false) { if (typeof dsrQuiet === 'function') dsrQuiet(false); again(); return; }
+  if (typeof dsrSaved === 'function') dsrSaved(done, again, null, { late: 'Earlier visitor entry saved.' }); else done();
 }
 function deleteNP(i) {
+  if (stBusy()) return;
   if (isPastView()) return;
   if (!confirm('Remove this visitor entry?')) return;
-  const rec = getRecord(); rec.nonpurch.splice(i,1); saveRec(rec); renderNonPurch();
+  const rec = getRecord(); rec.nonpurch.splice(i,1); var wrote = saveRec(rec); renderNonPurch();
+  if (wrote === false) { dsrQuiet(false); return; }
+  dsrSaved(null, null, ST_FAIL_CHG, { late: 'Earlier visitor removal saved.' });
 }
 
 /* ══════════════════════════════════════
@@ -1624,18 +1909,20 @@ function renderTasks() {
     </div>`;
 }
 function setTaskCount(id, val, input) {
+  if (stBusy()) return;
   const rec = getRecord();
   if (rec.submitted || isPastView()) return;
   const clean = String(val||'').trim();
   if (clean==='') { rec.tasks[id]=''; }
   else if (/^\d+$/.test(clean)) { rec.tasks[id]=Math.floor(Number(clean)); }
   else { if (input) input.value = rec.tasks[id]||''; toast('Whole numbers only','err'); return; }
-  saveRec(rec); renderTasks(); updateProgress();
+  dsrQuiet(saveRec(rec)); renderTasks(); updateProgress();
 }
 function saveAdditionalTask(val) {
+  if (stBusy()) return;
   const rec = getRecord();
   if (rec.submitted || isPastView()) return;
-  rec.tasks.additional = val; saveRec(rec);
+  rec.tasks.additional = val; scheduleRecSave(rec);   // Fix 2: free text uses the 300 ms debounce + quiet status (was a whole-record write per keystroke)
 }
 
 /* ══════════════════════════════════════
@@ -1663,10 +1950,11 @@ function renderMarketing() {
     </div>`;
 }
 function adjMkt(id, delta) {
+  if (stBusy()) return;
   const rec = getRecord();
   if (rec.submitted || isPastView()) return;
   rec.marketing[id] = Math.max(0, (+rec.marketing[id]||0)+delta);
-  saveRec(rec); renderMarketing();
+  dsrQuiet(saveRec(rec)); renderMarketing();   // Fix 2: a counter tap is quick repeated input: quiet status, no lock
 }
 
 /* ══════════════════════════════════════
@@ -1705,26 +1993,20 @@ function renderCleaning() {
     </div>`;
 }
 function setCPDone(n, done) {
+  if (stBusy()) return;
   const rec = getRecord();
   if (rec.submitted || isPastView()) return;
   rec.cleaning[`cp${n}`].done = done;
   if (done && !rec.cleaning[`cp${n}`].time) rec.cleaning[`cp${n}`].time = nowTime();
-  saveRec(rec); renderCleaning(); updateProgress();
+  dsrQuiet(saveRec(rec)); renderCleaning(); updateProgress();
 }
 function handlePhoto(n, input) {
+  if (stBusy()) return;
   const file = input.files[0];
   if (!file) return;
   if (file.size > 1024*1024) { toast('Photo too large (max 1 MB)','warn'); return; }
   const reader = new FileReader();
-  reader.onload = e => {
-    const rec = getRecord();
-    if (rec.submitted || isPastView()) return;
-    rec.cleaning[`cp${n}`].photo = e.target.result;
-    rec.cleaning[`cp${n}`].time = nowTime();
-    rec.cleaning[`cp${n}`].done = true;
-    saveRec(rec); renderCleaning(); updateProgress();
-    toast(`Checkpoint ${n} photo saved`,'ok');
-  };
+  reader.onload = function (e) { dsrPhotoApply(n, e.target.result); };   // Fix 2 (L7): queued, not dropped, when a save is running
   reader.readAsDataURL(file);
 }
 
@@ -1739,7 +2021,7 @@ function renderClosing() {
     <div class="card">
       <div class="card-hdr">
         <div class="card-title"><div class="card-icon ci-red"><svg viewBox="0 0 16 16" fill="none"><rect x="3" y="7" width="10" height="8" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M5 7V5a3 3 0 016 0v2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div>Closing Stock</div>
-        ${locked ? '<span class="badge badge-green">Locked</span>' : ''}
+        ${locked ? (dsrSubUnconf(rec) ? '<span class="badge badge-amber">Submit not saved yet</span>' : '<span class="badge badge-green">Locked</span>') : ''}
       </div>
       ${activeGroups().map((g, gi) =>`
         <div class="accordion-header">${g.short}</div>
@@ -1796,19 +2078,20 @@ function renderClosing() {
       </div>
     </div>
 
-    ${locked
+    ${(locked && !(!isPastView() && dsrSubUnconf(rec)))
       ? `<div class="locked-view">
           <div class="locked-icon"><svg viewBox="0 0 24 24" fill="none"><rect x="5" y="11" width="14" height="11" rx="2" stroke="currentColor" stroke-width="2"/><path d="M8 11V7a4 4 0 018 0v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="16" r="1.5" fill="currentColor"/></svg></div>
           <div class="locked-title">Day Report Submitted</div>
           <div class="locked-sub">Submitted at ${rec.submitTime}</div>
          </div>`
-      : `${missing.length > 0 ? `<div class="missing-list"><strong>Complete these before submitting:</strong><ul>${missing.map(m=>`<li>${m}</li>`).join('')}</ul></div>` : ''}
+      : `${rec.submitted ? '<div class="missing-list"><strong>Submit not saved yet.</strong> Keep the app open and tap Submit again.</div>' : ''}${missing.length > 0 ? `<div class="missing-list"><strong>Complete these before submitting:</strong><ul>${missing.map(m=>`<li>${m}</li>`).join('')}</ul></div>` : ''}
          <button data-action="showsubmitconfirm" data-action-key="definition-01" class="submit-btn" onclick="showSubmitConfirm()" ${missing.length>0?'disabled':''}>
            <svg viewBox="0 0 16 16" fill="none"><rect x="3" y="7" width="10" height="8" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M5 7V5a3 3 0 016 0v2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
            ${missing.length===0?'Submit & Lock Day Report':'Complete All Sections First'}
          </button>`}`;
 }
 function updClosing(cat, val) {
+  if (typeof stBusy === 'function' && stBusy()) return;
   const rec = getRecord();
   if (rec.submitted || isPastView()) return;
   const clean = cleanStockCount(val);
@@ -1846,7 +2129,14 @@ function showSubmitConfirm() {
   openModal();
 }
 function submitDay() {
+  if (typeof stBusy === 'function' && stBusy()) return;
   const rec = getRecord();
+  /* Fix 2: after a failed save the record is marked submitted in memory and "Submit not saved yet" on screen (DSR_UNCONF);
+     "Submit Now" then waits for the save again: flush only when the record is already in the store, a new write when the write itself failed */
+  var key = recKey(rec.date, rec.staffName);
+  var mark = (rec.submitted === true && !isPastView() && typeof dsrUnconf === 'function') ? dsrUnconf(key) : null;
+  var retry = !!(mark && mark.kind === 'submit');
+  if (!retry) {
   if (rec.submitted || isPastView()) { closeModal(); return; }
   const miss = getMissingForSubmit(rec);
   if (miss.length > 0) {
@@ -1863,9 +2153,14 @@ function submitDay() {
     return;
   }
   rec.submitted = true; rec.submitTime = nowTime();
-  saveRec(rec); closeModal();
-  toast('Day report submitted successfully','ok');
-  renderClosing(); updateProgress();
+  }
+  var flushOnly = retry && isFinite(mark.need);
+  var wrote = flushOnly ? true : saveRec(rec);
+  /* Fix 2: the sheet, the "Day Report Submitted" view, the badge and the full meter appear only after the real save answered true */
+  var done = function(){ if (typeof DSR_UNCONF !== 'undefined') delete DSR_UNCONF[key]; closeModal(); toast('Day report submitted successfully','ok'); renderClosing(); updateProgress(); };
+  var notYet = function(){ renderClosing(); updateProgress(); };   // marked by dsrSaved; the sheet stays open: "Submit Now" retries
+  if (wrote === false) { dsrMark(key, 'submit', Infinity); notYet(); dsrQuiet(false); return; }
+  if (typeof dsrSaved === 'function') dsrSaved(done, notYet, null, { mark: [key, 'submit'], again: flushOnly, late: 'Earlier day report submit saved.' }); else done();
 }
 function renderSMTab(tab) {
   if (tab==='submissions') renderSMSubmissions();
@@ -1896,7 +2191,9 @@ function renderSMSubmissions() {
             <div class="sub-name">${esc(r.staffName)}</div>
             <div class="sub-meta">${r.role.toUpperCase()} · Login ${r.loginTime} · ${fmtAmt(r.sales.reduce((s,x)=>s+(+x.amount||0),0))}</div>
           </div>
-          ${r.audit?.approved===true
+          ${(typeof dsrUnconf === 'function' && dsrUnconf(recKey(r.date, r.staffName)))
+            ? '<span class="badge badge-amber">Not saved yet</span>'
+            : r.audit?.approved===true
             ? '<span class="badge badge-green">Approved</span>'
             : r.audit?.approved===false
               ? '<span class="badge badge-red">Rejected</span>'
@@ -1914,6 +2211,7 @@ function selectAuditFromEl(elm) {
   selectAudit(elm.getAttribute('data-audit-date'), elm.getAttribute('data-audit-name'));
 }
 function selectAudit(date, name) {
+  if (stBusy() || DSR_AUTH) return;   // Fix 2: the open record must not change while its save (or its PIN) waits
   st.auditRec = null;
   st.auditKey = null;
   for (let i=0; i<localStorage.length; i++) {
@@ -1948,7 +2246,7 @@ function renderSMAudit() {
   const autoScores = calcAutoScores(r);
   const totalSales = r.sales.reduce((s,x) => s+(+x.amount||0), 0);
   const approved = r.audit?.approved;
-  el('stsec-audit').innerHTML = `
+  el('stsec-audit').innerHTML = `${typeof dsrAuditBanner === 'function' ? dsrAuditBanner(r) : ''}
     <div class="card">
       <div class="card-hdr">
         <div class="card-title"><div class="card-icon ci-navy"><svg viewBox="0 0 16 16" fill="none"><circle cx="8" cy="5" r="3" stroke="currentColor" stroke-width="1.5"/><path d="M2 14c0-3.314 2.686-6 6-6s6 2.686 6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div>${esc(r.staffName)}</div>
@@ -2121,6 +2419,8 @@ function writeAuditOnly(rec, audit, requireSubmitted) {
   return true;
 }
 async function submitAudit(approved) {
+  if (typeof stBusy === 'function' && stBusy()) return;
+  if (typeof DSR_AUTH !== 'undefined' && DSR_AUTH) return;   // Fix 2: a second tap while the PIN is asked does nothing
   const scores = {}; let total = 0;
   Object.keys(SCORE_MAX).forEach(s => {
     const v = Math.min(SCORE_MAX[s], Math.max(0, +el('sc-'+s)?.value||0));
@@ -2132,18 +2432,30 @@ async function submitAudit(approved) {
      audit only ever stored r.audit.total, so the emitted payload score was always null
      (payroll avg-score bucket + cross-module dashboards read blank/zero). Additively mirror
      the numeric result under `score` too; `total` is kept for the existing in-module readers. */
-  if(!await stReauth('Sign off the DSR audit for '+st.auditRec.date))return;
+  DSR_AUTH = true;
+  var signed = false;
+  try { signed = await stReauth('Sign off the DSR audit for '+st.auditRec.date); } finally { DSR_AUTH = false; }
+  if(!signed)return;
+  if (typeof stBusy === 'function' && stBusy()) return;
   const audit = { approved, total, score: total, ...scores, remarks:el('audit-remarks')?.value||'', auditTime:nowTime() };
   if (!writeAuditOnly(st.auditRec, audit, true)) { toast('Could not save the audit - nothing was stored. Please try again.','err'); return; }
-  st.auditRec.audit = audit;
-  toast(approved?'Report approved':'Report rejected', approved?'ok':'warn');
-  renderSMAudit(); renderSMSubmissions();
+  /* Fix 2: the message and the final Approved/Rejected badge appear only after the real save answered true.
+     After a failure the decision is drawn under a "Not saved yet" banner (list: "Not saved yet") with a flush-only
+     "Save again" (no PIN: nothing new is recorded). A new decision needs Reset, then Approve/Reject with the PIN. */
+  var ar = st.auditRec, akey = recKey(ar.date, ar.staffName);
+  var redraw = function(){ ar.audit = audit; if (st.auditRec === ar) renderSMAudit(); renderSMSubmissions(); };
+  var done = function(){ if (typeof DSR_UNCONF !== 'undefined') delete DSR_UNCONF[akey]; redraw(); toast(approved?'Report approved':'Report rejected', approved?'ok':'warn'); };
+  if (typeof dsrSaved === 'function') dsrSaved(done, redraw, null, { mark: [akey, 'audit'], late: 'Earlier audit decision saved.' }); else done();
 }
 function resetAudit() {
+  if (stBusy()) return;
   if (!st.auditRec) return;
   if (!confirm('Reset this audit and re-score?')) return;
   if (!writeAuditOnly(st.auditRec, null, false)) { toast('Could not reset the audit - nothing was changed.','err'); return; }
-  st.auditRec.audit = null; renderSMAudit(); renderSMSubmissions();
+  var rr = st.auditRec;
+  var redraw = function(){ if (st.auditRec === rr) renderSMAudit(); renderSMSubmissions(); };
+  rr.audit = null; renderSMAudit(); renderSMSubmissions();
+  dsrSaved(function(){ delete DSR_UNCONF[recKey(rr.date, rr.staffName)]; redraw(); }, redraw, ST_FAIL_CHG, { mark: [recKey(rr.date, rr.staffName), 'reset'], late: 'Earlier audit reset saved.' });
 }
 /* P1-12: SM "Unlock for correction". Reopens a SUBMITTED report so the CRO can
    fix an error and re-submit. Mandatory reason, append-only unlockLog audit trail,
@@ -2153,16 +2465,22 @@ function resetAudit() {
    the CRO's live editable cache. Guards mirror _writeRecNow (never write a read-only
    past day, never persist a placeholder). */
 async function unlockForCorrection(){
+  if (stBusy() || DSR_AUTH) return;
   const r = st.auditRec;
   if (!r || !r.submitted) return;                    // only a submitted record can be unlocked
   if (isReadOnlyDate(r.date)) { toast('Past-day reports cannot be unlocked','err'); return; }
-  if(!await stReauth('Unlock a submitted DSR and DISCARD its audit'))return;
+  DSR_AUTH = true;
+  var signed = false;
+  try { signed = await stReauth('Unlock a submitted DSR and DISCARD its audit'); } finally { DSR_AUTH = false; }
+  if(!signed)return;
+  if (stBusy() || st.auditRec !== r) return;          // Fix 2: something else started (or another record was opened) while the PIN was asked
   const reason = (prompt('Reason for unlocking this submitted report (required):')||'').trim();
   if (!reason) { toast('A reason is required to unlock','err'); return; }   // MANDATORY
   // Actor: reuse Wave-6 #28 signed-in-staff attribution; fall back to 'Manager'.
   let by = 'Manager';
   try { const a = JSON.parse(localStorage.getItem('saagar_active_staff_v1')||'null'); if (a && a.name) by = String(a.name); } catch(e){}
-  r.unlockLog = Array.isArray(r.unlockLog) ? r.unlockLog : [];
+  var before = { unlockLog: r.unlockLog, submitted: r.submitted, submitTime: r.submitTime, audit: r.audit, submitRev: r.submitRev };   // Fix 2 (L5): restored if the write throws
+  r.unlockLog = Array.isArray(r.unlockLog) ? r.unlockLog.slice() : [];
   r.unlockLog.push({ by, time: nowTime(), date: todayStr(), reason, prevScore: (r.audit && r.audit.total!=null) ? r.audit.total : null, prevAudit: (r.audit||null) });   /* verify-fix: snapshot the FULL prior audit (approved/remarks/breakdown), not just the score, so the trail isn't lost on unlock */
   r.submitted = false;
   r.submitTime = null;
@@ -2175,9 +2493,12 @@ async function unlockForCorrection(){
       // If the CRO's live cache is this same record, invalidate it so getRecord re-reads the unlocked state.
       if (_recCache.key === recKey(r.date, r.staffName)) _recCache = { key:null, rec:null };
     }
-  } catch(e){ toast('Storage error — unlock may not be saved!','err'); return; }
-  toast('Report unlocked for correction — CRO can now edit & re-submit','ok');
-  renderSMAudit(); renderSMSubmissions();
+  } catch(e){ r.unlockLog = before.unlockLog; r.submitted = before.submitted; r.submitTime = before.submitTime; r.audit = before.audit; r.submitRev = before.submitRev; toast('Storage error — unlock may not be saved!','err'); return; }
+  /* Fix 2: the message and the unlocked view wait for the real save; after a failure the view is redrawn
+     (the record is unlocked in memory) and the failure text shows */
+  var redraw = function(){ if (st.auditRec === r) renderSMAudit(); renderSMSubmissions(); };
+  var ukey = recKey(r.date, r.staffName);
+  dsrSaved(function(){ delete DSR_UNCONF[ukey]; toast('Report unlocked for correction — CRO can now edit & re-submit','ok'); redraw(); }, redraw, null, { mark: [ukey, 'unlock'], late: 'Earlier unlock saved.' });
 }
 
 /* ── DASHBOARD ── */
@@ -2315,23 +2636,29 @@ function renderSMSettings() {
     </div>`;
 }
 function addStaff() {
+  if (typeof stBusy === 'function' && stBusy()) return;
   const name = el('new-staff-inp').value.trim();
   if (!name) return;
   const lk = name.toLowerCase();
   if (getStaffList().some(n => String(n).trim().toLowerCase() === lk)) { toast('Name already exists','warn'); return; }
-  const saved = readSavedStaff(); saved.push(name); saveStaffList(saved);
+  const saved = readSavedStaff(); saved.push(name);
+  try { saveStaffList(saved); } catch (e) { toast('Not saved yet. Keep the app open and try again.','err'); return; }   // Fix 2: a failed write was uncaught
   el('new-staff-inp').value='';
   renderSMSettings();
-  toast('Staff added: '+esc(name),'ok');
+  var done = function(){ toast('Staff added: '+esc(name),'ok'); };
+  if (typeof dsrSaved === 'function') dsrSaved(done, null, null, { late: 'Earlier staff list change saved.' }); else done();
 }
 function removeStaff(name) {
+  if (typeof stBusy === 'function' && stBusy()) return;
   name = String(name == null ? '' : name);
   const k = name.trim().toLowerCase();
   if (!k) return;
   if (!removableStaffKeys()[k]) { toast('This name comes from the Employee Master. Deactivate the person in Settings &gt; People to remove them from this list.','warn',5000); return; }
   if (!confirm(`Remove "${name}" from staff list?`)) return;
-  saveStaffList(readSavedStaff().filter(n => n.trim().toLowerCase() !== k));
-  renderSMSettings(); toast('Staff removed','warn');
+  try { saveStaffList(readSavedStaff().filter(n => n.trim().toLowerCase() !== k)); } catch (e) { toast('Change not saved yet. Keep the app open.','err'); return; }
+  renderSMSettings();
+  var done = function(){ toast('Staff removed','warn'); };
+  if (typeof dsrSaved === 'function') dsrSaved(done, null, ST_FAIL_CHG, { late: 'Earlier staff list change saved.' }); else done();
 }
 function confirmDeleteAll() {
   el('modal-body').innerHTML = `
@@ -2352,12 +2679,16 @@ function confirmDeleteAll() {
 }
 let _deleteAllBusy = false;
 async function doDeleteAll() {
+  if (typeof stBusy === 'function' && stBusy()) return;
   if (el('del-confirm-inp')?.value !== 'DELETE') { toast('Type DELETE exactly','err'); return; }
   if (_deleteAllBusy) return;
   const collect = () => { const a = []; for (let i=0; i<localStorage.length; i++) { const k = localStorage.key(i); if (k && DSR_REC_KEY_RE.test(k)) a.push(k); } return a; };
   const toDelete = collect();
   if (!toDelete.length) { closeModal(); toast('No records to delete','warn'); return; }
-  if (!await stReauth('Delete ALL ' + toDelete.length + ' DSR daily records - cannot be undone')) return;
+  _deleteAllBusy = true;   // Fix 2: a second tap while the PIN is asked must not start a second bulk
+  var pinOk = false;
+  try { pinOk = await stReauth('Delete ALL ' + toDelete.length + ' DSR daily records - cannot be undone'); } finally { if (!pinOk) _deleteAllBusy = false; }
+  if (!pinOk) return;
   _deleteAllBusy = true;
   if (_recSaveTimer !== null) { clearTimeout(_recSaveTimer); _recSaveTimer = null; }   // a pending debounced write would re-create a record
   _recCache = { key: null, rec: null };
@@ -2370,11 +2701,17 @@ async function doDeleteAll() {
     }
   };
   let failed = false;
+  /* Fix 2: success is the value bulkAsync resolves to (its final flush; only true counts). flush() itself answers false
+     during the bulk, so it is never asked inside the run. The page stays busy (no other write) until the bulk ends. */
+  var hold = typeof dsrBulkHold === 'function';
+  if (hold) dsrBulkHold(true);
   try {
     let store = null;
     try { store = (window.parent && window.parent !== window) ? window.parent.SaagarStore : null; } catch (e) { store = null; }
-    if (store && typeof store.bulkAsync === 'function') await store.bulkAsync(run); else await run();
+    if (store && typeof store.bulkAsync === 'function') { if ((await store.bulkAsync(run)) !== true) failed = true; }
+    else { await run(); if (typeof stWill === 'function' && stWill() && !(await stAttempt())) failed = true; }
   } catch (e) { failed = true; }
+  if (hold) dsrBulkHold(false);
   _deleteAllBusy = false;
   const left = collect().length, deleted = toDelete.length - left;
   closeModal();
@@ -2464,6 +2801,7 @@ function applyViewDate(date) {
 }
 window.addEventListener('st-date', function(e){
   const d = e && e.detail;
+  if (ST_BUSY > 0) { DSR_HELD_DATE = { d: (typeof d === 'string' ? d : (d && d.date)) }; return; }   // Fix 2: applied by stAfterUnlock() after the answer
   applyViewDate(typeof d === 'string' ? d : (d && d.date));
 });
 
@@ -2471,9 +2809,9 @@ window.addEventListener('st-date', function(e){
    is backgrounded or closed within that window, flush the pending write
    synchronously. 'pagehide' + 'visibilitychange'(hidden) are the reliable
    mobile lifecycle hooks ('beforeunload' is unreliable on mobile). */
-window.addEventListener('pagehide', flushRec);
+window.addEventListener('pagehide', dsrHide);
 document.addEventListener('visibilitychange', function(){
-  if (document.visibilityState === 'hidden') flushRec();
+  if (document.visibilityState === 'hidden') dsrHide();
 });
 
 function showNewSale(){ showSaleModal(null); }

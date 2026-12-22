@@ -122,7 +122,7 @@ test('Phase 1 audit exit closes owned authority gates and records exact capabili
   assert.equal(capability.metric.capabilities, 767);
   assert.equal(capability.metric.conflictingIds, 0);
   assert.equal(ledger.baseline.capabilities, 655);
-  assert.equal(ledger.summary.capabilityApprovalsRequired, 876);
+  assert.equal(ledger.summary.capabilityApprovalsRequired, 883);
   assert.equal(ledger.approvalStatus, 'pending-owner-approval');
   const remote = byId(a8)['A8-05'];
   assert.equal(remote.metric.unapprovedRemoteCalls, 0);

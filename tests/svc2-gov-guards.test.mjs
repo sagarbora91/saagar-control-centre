@@ -68,7 +68,8 @@ test('T1.2b the exemption list is exactly the analyser; a changed analyser holds
   assert.ok(expense, 'the Expense page is frozen');
   assert.equal(expense.bytes, G0.expensePage.bytes);
   assert.equal(sha256(readBuf('www/modules/expense/index.html')), expense.sha256, 'the Expense page is unchanged (owner question 3 default: marker row, no Expense edit)');
-  assert.equal(readBuf('www/modules/expense/index.html').length, 177168);
+  // Fix 2 (approval record STORAGE-FIX2-GUARD-EDITS-OWNER-APPROVAL-2026-12-22.json): the page grew from 177168 to 211299 bytes
+  assert.equal(readBuf('www/modules/expense/index.html').length, 211299);
 });
 
 test('T1.2c the files the plan lets writers edit are NOT in the frozen table, and the table does not list any file twice or outside www, scripts, verification', () => {

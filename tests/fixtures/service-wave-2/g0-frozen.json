@@ -413,56 +413,56 @@
    "sha256": "fee92fd1f3c3f0cfc4c0ef13f7ced5772fa305a6a61b383e45a33600b8c8b42a"
   },
   "www/modules/cro_audit/index.html": {
-   "bytes": 114663,
-   "sha256": "f824ec1157e55a9f266c2a4f2162d67a157e96a221c8f59d527610f00d43636c"
+   "bytes": 122907,
+   "sha256": "fd9817970098c92ad49179bdb78184a7a18d4e8e964b40cfc63f6194110a7c8d"
   },
   "www/modules/dsr/dsr-ui.css": {
    "bytes": 47602,
    "sha256": "701dbfcad1c431bbaf60b9159d7fc85433bd1825b048149db37e83b39574b747"
   },
   "www/modules/dsr/index.html": {
-   "bytes": 151213,
-   "sha256": "faac2f8ce947ecca5d082855ba159e31ec52535b4d97921c6f4249e9dcc866ac"
+   "bytes": 176706,
+   "sha256": "418d4db45dd96132450c79321ba6ba902fb548e231db397ff4e0051b21e6d05b"
   },
   "www/modules/etp/index.html": {
-   "bytes": 136956,
-   "sha256": "442135d9599103fe58cd1e27de2808fbb9c11d913e845d99467e50c75244c7ae"
+   "bytes": 143205,
+   "sha256": "b36d8b85ef4d40c9e0206e77feabf71cded53eccbc7f42ce81904146b70d20d8"
   },
   "www/modules/expense/index.html": {
-   "bytes": 177168,
-   "sha256": "8c231ac500dcdb12c5a0de1302c55e7548fb57e0a8ca62a444fbd3c1ca9c5bbb"
+   "bytes": 211299,
+   "sha256": "3874ff57df4db3b3a41117fef554b590abc48b861fb48d40cbef4286325d809d"
   },
   "www/modules/grooming/grooming-ui.css": {
    "bytes": 20736,
    "sha256": "65a211ec63c7f383f18414a2edd145dfae98d13d3ae1b8540f226ea3df8b8201"
   },
   "www/modules/grooming/index.html": {
-   "bytes": 83181,
-   "sha256": "0daebce8cbe61f54f3a2fb2d49e9bf46918207de41580c906aceb62ba399de30"
+   "bytes": 92001,
+   "sha256": "c3036a7b8e080a4b79d8277b6872ae38d291026df4c6d59579918b8b4db38f55"
   },
   "www/modules/leave/index.html": {
-   "bytes": 149512,
-   "sha256": "bb4977c33d1aaeed37f94214dc5aefedebef52b4fd7a88a39f964024de3b5c8c"
+   "bytes": 170293,
+   "sha256": "a7349ca8a103449f1868aeb253a6c4fc09ca24e55796edcb5e3abb841e2ffcce"
   },
   "www/modules/leave/leave-ui.css": {
    "bytes": 33346,
    "sha256": "bcf60690b54f04464195c8a5ab5229bc24860a97e711f4b407cbfa11b4f52828"
   },
   "www/modules/payroll/index.html": {
-   "bytes": 227839,
-   "sha256": "e04a681a33721dd91d4591c515ac061d7a79f76c3bfabdd78f9fedfb29283e76"
+   "bytes": 241069,
+   "sha256": "6da4b2e5248dd06342c4e5fcab35f029488b1086969e12bb059c325a90f63eb5"
   },
   "www/modules/payroll/payroll-ui.css": {
    "bytes": 50046,
    "sha256": "771aef10af6c75e176c1be930555992d99d6251ba9663062620f47b031f462c2"
   },
   "www/modules/planning/index.html": {
-   "bytes": 14990,
-   "sha256": "7ca1fb9e4faf4e2647b22448df46dc84087f36e063c66a5d7bd914b11dd75f2b"
+   "bytes": 19632,
+   "sha256": "ee1ea69367a3ddb2922228e8fca030bd4e085b94813baf5324301a5cd3195b2d"
   },
   "www/modules/qms/index.html": {
-   "bytes": 154359,
-   "sha256": "8ad57f393bb63cf823b16e414c779c3dc46dac22a166065000047f9725b7072a"
+   "bytes": 170968,
+   "sha256": "7c7de9193b23a8f2c917ae15863e9d39b8a4156977ef705a0d6e674f4a3e974a"
   },
   "www/modules/qms/qms-ui.css": {
    "bytes": 24920,
@@ -473,16 +473,16 @@
    "sha256": "ef3f136937c3674980996b3da6fb67b6f27d008c0be7627c4e7c490185d25a6b"
   },
   "www/modules/stock/index.html": {
-   "bytes": 179372,
-   "sha256": "2e3a89459ff82c405fb709657e48073f3d2407d77ec592b28966fa46583927f8"
+   "bytes": 200941,
+   "sha256": "959ea06ba8094ab95aa8e75d63699a0f89b72208cbe10946d0fb789307a1f15f"
   },
   "www/modules/stock/stock-ui.css": {
    "bytes": 32833,
    "sha256": "0c661d393cef898f5e3d30bb55f21d575e52ec34640ffecea80a5f43b5828a4a"
   },
   "www/modules/tax/index.html": {
-   "bytes": 196782,
-   "sha256": "91ac2b6625d2a79c791d669ac69a58260fc47886c78d453d171196ae34c8764e"
+   "bytes": 209871,
+   "sha256": "a902e09392ddbd2f192844a53a7cea8abe847162681f227324694ca42eda3071"
   },
   "www/modules/tax/tax-ui.css": {
    "bytes": 43302,
@@ -653,8 +653,8 @@
    "sha256": "616011bed1d2e11920dd2478621652919232b3bdb00246c5493dbd2d6da88676"
   },
   "www/storage-core.js": {
-   "bytes": 92444,
-   "sha256": "5b6997f866e641b21dd3927ecae8d06e37f92192eab53c91f40c4bf8d5a8dfdd"
+   "bytes": 95084,
+   "sha256": "003a667ddaad30ca9c10ad1f57df837d77324b044d50bbf33c547eab88a09a75"
   },
   "www/storage-recovery-policy.js": {
    "bytes": 8593,

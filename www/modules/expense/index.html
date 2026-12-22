@@ -441,7 +441,237 @@ var K = {
   gstRates:'gm_gst_rates'             /* P1-17: per-category income GST rates {category:pct}; gm_ prefix = shell-backup covered */
 };
 function L(k,fb){ try{ var v=localStorage.getItem(k); return v?JSON.parse(v):fb; }catch(e){ return fb; } }
-function S(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){ toast('Storage error: '+e.message,'err'); } }
+function S(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){ __exErr++; toast('Storage error: '+e.message,'err'); } }   /* Fix 2: a failed write is counted, see exWrite() */
+
+/* DURABILITY (Fix 2): a "Saved" message waits for the real save. Identical text in every module page.
+   The page updates its lists and memory at once; only the success message, the form reset and the modal close wait for stSaved().
+   While a save waits (ST_BUSY > 0):
+   - every WRITE ENTRY FUNCTION of the page must start with "if (stBusy()) return;" (shows "Please wait, saving…", does nothing else);
+   - stLock() also disables every button, select, textarea and input (except hidden ones and the Home button) as a visual hint, and stRelock()
+     (call it at the end of each redraw) disables controls drawn during the wait;
+   - unlock re-enables ONLY the controls stLock disabled; after the success/failure step stSaved() calls the page's optional stAfterUnlock() so the page recomputes its own enable rules and applies deferred events. */
+var ST_MS = 10000, ST_BUSY = 0, ST_HELD = [];
+var ST_FAIL = 'Not saved yet. Keep the app open and try again.', ST_FAIL_CHG = 'Change not saved yet. Keep the app open.', ST_WAIT = 'Please wait, saving…';
+try { if (window.__ST_FLUSH_TIMEOUT_MS) ST_MS = Number(window.__ST_FLUSH_TIMEOUT_MS) || ST_MS; } catch (e) {}   /* test hook: it can only lengthen or shorten the wait */
+function stStore() { try { var p = window.parent && window.parent !== window ? window.parent.SaagarStore : null; return p || null; } catch (e) { return null; } }
+function stWill() {   /* true only when flush() really writes to a file or native store */
+  var p = stStore(); if (!p || typeof p.flush !== 'function') return false;
+  try { if (typeof p._status !== 'function') return true; var s = p._status(); return !!(s && s.hasFS === true); } catch (e) { return true; }
+}
+function stSay(m) { try { if (typeof showToast === 'function') showToast(m); else if (typeof toast === 'function') toast(m); } catch (e) {} }
+function stRun(fn) { try { if (fn) fn(); } catch (e) { try { console.warn('stRun: callback failed (' + (e && e.name) + ')'); } catch (e2) {} } }
+function stWrite(fn) { try { fn(); return true; } catch (e) { return false; } }   /* every write goes through here: false = the write itself failed */
+function stBusy() { if (ST_BUSY > 0) { stSay(ST_WAIT); return true; } return false; }
+function stLock(on) {
+  var i, list, el;
+  if (on) {
+    try { list = document.querySelectorAll('button, select, textarea, input'); } catch (e) { list = []; }
+    for (i = 0; i < list.length; i++) {
+      el = list[i];
+      if (el.disabled || el.id === 'st-v5-home-fab' || el.type === 'hidden') continue;
+      el.disabled = true; ST_HELD.push(el);
+    }
+  } else {
+    while (ST_HELD.length) ST_HELD.pop().disabled = false;
+  }
+}
+function stRelock() { if (ST_BUSY > 0) stLock(true); }
+function stAttempt() {   /* resolves true only if flush() answered true; never rejects; waits at most ST_MS */
+  return new Promise(function (res) {
+    var done = false, t = setTimeout(function () { fin(false); }, ST_MS);
+    function fin(v) { if (done) return; done = true; clearTimeout(t); res(v === true); }
+    try { Promise.resolve(stStore().flush()).then(fin, function () { fin(false); }); } catch (e) { fin(false); }
+  });
+}
+/* stSaved(onOk, onFail, failMsg): call AFTER the write and after the page redrew its list.
+   onOk runs only after flush() answered true (no real store: now, in the same tick). Otherwise failMsg (default ST_FAIL) is shown and onFail runs. */
+function stSaved(onOk, onFail, failMsg) {
+  if (!stWill()) { stRun(onOk); return false; }
+  ST_BUSY++; if (ST_BUSY === 1) stLock(true);
+  stAttempt().then(function (ok) {
+    ST_BUSY--; if (ST_BUSY === 0) stLock(false);
+    if (ok) stRun(onOk); else { stSay(failMsg || ST_FAIL); stRun(onFail); }
+    if (ST_BUSY === 0 && typeof stAfterUnlock === 'function') stRun(stAfterUnlock);   /* after the success/failure step, so a deferred shell event wins over the form reset */
+  });
+  return true;
+}
+/* Expense glue for Fix 2 (page code; the shared block above is pasted unchanged).
+   - S() swallows a failed write (it shows "Storage error"), so it counts it in __exErr; exWrite() = stWrite() plus that count.
+     Every exWrite() moves the write counter __exSeq; a flush asked at counter N makes every write up to N durable when it answers true.
+   - While a write runs or a save waits (exQuiet), the 'storage' listener does not redraw: the action redraws its own list at once,
+     and the form reset waits for the real save.
+   - Add forms (expense, petty, float, credit, template, vendor, budget copy) use one ATTEMPT per form content: its id is made when the
+     form is first submitted and reused on every retry, and the write is skipped when the record with that id is already in the store,
+     so one attempt can never write two records. A true answer from ANY save finishes every attempt written before it: the attempt is
+     dropped and, if its form still shows the same content, the form is reset with a note ("Earlier expense also saved.").
+     A new form content, a tab/day/view change or a page reload starts a new attempt.
+   - A failed save is listed in a "Save again" bar (named with what it saves); its button only asks for the save again.
+     An item leaves the bar when a save asked after its write answers true.
+   - Modal writes: exModalSaved() keeps the modal open until the real save answers. After a failure Confirm reads "Try saving again":
+     with the same field values it only asks for the save again; with changed values it runs the action again on the same record. */
+var __exErr=0, __exWriting=false, __exSeq=0, __exGen=0, __exAtt={}, __exUnsaved=[], __exAgain=null;
+var __exModalRetry=null, __exModalRun=false, __exModalGen=0, __exAddRun=0, __exDateWait=false;
+var EX_PHOTO_MS=15000; try{ if(window.__EX_PHOTO_MS) EX_PHOTO_MS=Number(window.__EX_PHOTO_MS)||EX_PHOTO_MS; }catch(e){}   /* test hook for the bill-photo time limit */
+function exQuiet(){ return __exWriting || ST_BUSY>0; }
+function exWrite(fn){ var n=__exErr, ok; __exWriting=true; try{ ok=stWrite(fn); } finally{ __exWriting=false; __exSeq++; } return ok && __exErr===n; }
+function exToastText(){ var t=document.getElementById('toast'); return t?String(t.textContent||''):''; }
+/* exSaved(onOk, failMsg, att, label, onFail): call after the write and the redraw. att = the add attempt (or null);
+   label = what the "Save again" bar names if this save fails (or null). */
+function exSaved(onOk,failMsg,att,label,onFail){
+  var seq=__exSeq;
+  if(att){ att.ok=onOk; att.fail=failMsg; att.label=label; att.seq=seq; }
+  return stSaved(function(){
+      var before=exToastText(), notes=exDurable(seq,att); stRun(onOk);
+      if(notes.length){ var after=exToastText(); toast((after!==before&&after?after+' · ':'')+notes.join(' '),'ok'); }
+    },
+    function(){ if(label) exUnsaved(label,seq); stRun(onFail); }, failMsg);
+}
+function exDurable(seq,self){   /* a save asked at counter seq answered true */
+  var notes=[], k, a, has, same;
+  for(k in __exAtt){
+    if(!Object.prototype.hasOwnProperty.call(__exAtt,k)) continue;
+    a=__exAtt[k];
+    if(a===self){ delete __exAtt[k]; continue; }
+    if(!a.ok || a.seq>seq) continue;
+    has=false; try{ has=!!a.has(); }catch(e){}
+    if(!has) continue;
+    delete __exAtt[k];
+    same=false; try{ same=a.sigFn()===a.sig; }catch(e){}
+    if(same){ stRun(a.reset); if(a.note) notes.push(a.note); }
+  }
+  __exUnsaved=__exUnsaved.filter(function(u){ return u.seq>seq; });
+  exAgainDraw();
+  return notes;
+}
+/* exAttempt(act, sigFn, hasFn, note, reset, keys, rerun): null = nothing to do now (the user was told why, or a choice is open).
+   keys = the form's two key values (amount and description/name; float: amount only). A changed kept form is "plausibly the same entry"
+   when it is the same form, in the same view (no tab, type, scope or date change, no reload), its unsaved record is still there, and
+   at most one key value changed. Only then the page offers "Correct that entry"; otherwise the new values are simply a new entry. */
+function exAttempt(act,sigFn,hasFn,note,reset,keys,rerun){
+  var sig=''; try{ sig=sigFn(); }catch(e){}
+  var a=__exAtt[act], has=false, fixable=/^(add|petty|float|udhaar|rectpl)$/.test(act), i, diff=0;
+  keys=keys||[];
+  if(a&&a.ok){ try{ has=!!a.has(); }catch(e){} }
+  if(fixable&&a&&a.ok&&has&&a.gen!==__exGen&&a.sig===sig){   /* the same unsaved entry typed again after a tab or date change */
+    toast('This entry is already in the list and not saved yet. Use "Save again" for it.','warn'); exAgainDraw(); return null;
+  }
+  if(fixable&&rerun&&a&&a.ok&&has&&a.gen===__exGen&&a.sig!==sig){
+    for(i=0;i<keys.length;i++){ if(String(keys[i])!==String((a.keys||[])[i])) diff++; }
+    if(diff<2){ exChoice(a,sig,keys,rerun); return null; }   /* plausibly the same entry: the user chooses, nothing is written yet */
+  }
+  if(!a||a.sig!==sig||a.gen!==__exGen||(a.ok&&!has)){   /* new content, new view, or its record is gone or voided: a new entry */
+    a={act:act,sig:sig,sigFn:sigFn,id:uid(act),gen:__exGen,note:note,reset:reset,keys:keys,ok:null,seq:0};
+    a.has=function(){ return hasFn(a); };
+    __exAtt[act]=a;
+  }
+  return a;
+}
+var __exChoice=null;
+/* every page redraw relocks through here: the open choice's own buttons are never left disabled, and a choice whose box is gone
+   or unusable releases its busy hold (the form is kept, nothing is written) */
+var EX_FORM_IDS={ add:['f_date','f_amt','f_mode','f_cat','f_firm','f_store','f_vendor','f_desc','f_notes','f_gstr','f_gstamt'],
+  petty:['pt_f','pt_a','pt_c','pt_d'], float:['pt_f','pt_a','pt_c','pt_d'], udhaar:['ud_name','ud_mob','ud_amt','ud_due','ud_note'],
+  rectpl:['rt_name','rt_amt','rt_day','rt_cat','rt_mode','rt_vendor','rt_firm','rt_store'] };
+function exChoiceRestore(){   /* a redraw while the choice is open must not lose the form it is about */
+  var c=__exChoice; if(!c||!c.form) return;
+  c.form.forEach(function(f){ var el=document.getElementById(f[0]); if(el&&el.value!==f[1]) el.value=f[1]; });
+}
+function exRelock(){
+  stRelock();
+  if(!__exChoice||!__exChoice.open) return;
+  var c=__exChoice, ok=false;
+  exChoiceRestore();
+  try{ ok=!!c.box && c.box.isConnected!==false && c.box.style.display!=='none'; }catch(e){ ok=false; }
+  if(!ok){ exChoiceClose(); return; }
+  exChoiceButtons().forEach(function(b){ b.disabled=false; });
+}
+function exChoiceButtons(){ return __exChoice?[__exChoice.fix,__exChoice.add,__exChoice.cancel]:[]; }
+function exChoiceClose(){
+  if(!__exChoice||!__exChoice.open) return false;
+  __exChoice.open=false; __exChoice.box.style.display='none';
+  ST_BUSY--; if(ST_BUSY===0){ stLock(false); if(typeof stAfterUnlock==='function') stRun(stAfterUnlock); }
+  return true;
+}
+/* In-page choice for a changed kept form (no confirm(): its Cancel would mean "add"). Busy gate while open; nothing is written until
+   "Correct that entry" or "Add as a new entry" is tapped; "Cancel" writes nothing and keeps the form. */
+function exChoice(a,sig,keys,rerun){
+  ST_BUSY++; if(ST_BUSY===1) stLock(true);
+  if(!__exChoice){
+    var box=document.createElement('div'), txt=document.createElement('div'), row=document.createElement('div');
+    var fix=document.createElement('button'), add=document.createElement('button'), cancel=document.createElement('button');
+    box.id='exChoiceBox'; box.className='banner warn';
+    box.style.cssText='position:fixed;left:8px;right:8px;top:30%;z-index:80;display:block;box-shadow:0 12px 30px rgba(13,35,64,.3)';
+    row.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin-top:10px';
+    fix.id='exChoiceFix'; add.id='exChoiceAdd'; cancel.id='exChoiceCancel';
+    fix.type=add.type=cancel.type='button'; fix.className='btn p'; add.className='btn'; cancel.className='btn';
+    fix.textContent='Correct that entry'; add.textContent='Add as a new entry'; cancel.textContent='Cancel';
+    row.appendChild(fix); row.appendChild(add); row.appendChild(cancel); box.appendChild(txt); box.appendChild(row); document.body.appendChild(box);
+    __exChoice={box:box,txt:txt,fix:fix,add:add,cancel:cancel,open:false};
+  }
+  var c=__exChoice;
+  c.form=(EX_FORM_IDS[a.act]||[]).map(function(id){ return [id,val(id)]; });   /* snapshot of the form, restored after any redraw */
+  c.txt.textContent='Not saved yet: '+(a.label||'the last entry')+'. The form now shows other values. Correct that entry with them, or add them as a new entry?';
+  c.fix.onclick=function(){ exChoiceRestore(); if(!exChoiceClose()) return; a.sig=sig; a.keys=keys; a.fix=true; stRun(rerun); };
+  c.add.onclick=function(){ exChoiceRestore(); if(!exChoiceClose()) return; if(__exAtt[a.act]===a) delete __exAtt[a.act]; stRun(rerun); };   /* the unsaved row stays (and stays in the Save again bar) */
+  c.cancel.onclick=function(){ exChoiceRestore(); exChoiceClose(); };
+  exChoiceButtons().forEach(function(b){ b.disabled=false; });
+  c.open=true; c.box.style.display='block';
+}
+function exAttemptRetry(a,onOk,label){   /* true = this attempt is already in the store: only the save is asked for again */
+  if(a.fix) return false;
+  var has=false; try{ has=!!a.has(); }catch(e){}
+  if(!has) return false;
+  exSaved(onOk,ST_FAIL,a,label); return true;
+}
+function exUnsaved(label,seq){ __exUnsaved.push({label:label,seq:seq}); exAgainDraw(); }
+function exAgainNames(){ var out=[]; __exUnsaved.forEach(function(u){ if(out.indexOf(u.label)<0) out.push(u.label); }); return out; }
+function exAgainDraw(){
+  try{
+    if(!__exUnsaved.length){ if(__exAgain) __exAgain.box.style.display='none'; return; }
+    if(!__exAgain){
+      var box=document.createElement('div'), txt=document.createElement('span'), btn=document.createElement('button');
+      box.id='exSaveAgainBar'; box.className='banner warn';
+      box.style.cssText='position:fixed;left:8px;right:8px;bottom:72px;z-index:70;display:flex;gap:8px;align-items:center;flex-wrap:wrap';
+      btn.id='exSaveAgainBtn'; btn.type='button'; btn.className='btn sm p';
+      btn.onclick=function(){ exSaveAgain(); };
+      box.appendChild(txt); box.appendChild(btn); document.body.appendChild(box);
+      __exAgain={box:box,txt:txt,btn:btn};
+    }
+    var names=exAgainNames().join(', ');
+    __exAgain.txt.textContent='Not saved yet: '+names+'.';
+    __exAgain.btn.textContent='Save again: '+names;
+    __exAgain.box.style.display='';
+    exRelock();
+  }catch(e){}
+}
+function exSaveAgain(){   /* only asks for the save again: no new record, no check skipped */
+  if(stBusy()) return;
+  if(!__exUnsaved.length) return;
+  var names=exAgainNames().join(', ');
+  exSaved(function(){ toast('Saved: '+names,'ok'); }, ST_FAIL_CHG);
+}
+function exModalSig(){   /* the modal's field values, to tell a plain retry from a changed form */
+  try{
+    var r=document.getElementById('modalRoot'), list=(r&&r.querySelectorAll)?r.querySelectorAll('input, select, textarea'):[], out=[], i;
+    for(i=0;i<list.length;i++) out.push((list[i].id||i)+'='+list[i].value);
+    return out.join('\n');
+  }catch(e){ return ''; }
+}
+function exModalSaved(onOk,failMsg,label){   /* call inside a modal's Confirm callback after the write and the redraw, and return its value */
+  var g=__exModalGen, f=function(){
+    exSaved(function(){ if(__exModalRetry===f) __exModalRetry=null; if(g===__exModalGen) closeModal(); stRun(onOk); }, failMsg, null, label,
+      function(){ if(g!==__exModalGen) return; var b=document.getElementById('mok'); if(b){ b.disabled=false; b.textContent='Try saving again'; } });
+  };
+  f.sig=exModalSig(); __exModalRetry=f; f(); return false;
+}
+function exClear(ids){ return function(){ ids.forEach(function(id){ var el=document.getElementById(id); if(el) el.value=''; }); }; }   /* resets only that form's own fields */
+function exSigOf(ids){ return function(){ return JSON.stringify(ids.map(function(i){ return String(val(i)); })); }; }
+function exKeep(ids,fn){   /* redraw now but keep what the user typed: the form reset waits for the real save */
+  var v=ids.map(function(id){ return val(id); }); fn();
+  ids.forEach(function(id,i){ var el=document.getElementById(id); if(el&&v[i]!=='') el.value=v[i]; });
+}
+function exLedList(){ if(document.getElementById('ledList')) applyLF(); else render(); }
+function stAfterUnlock(){ if(__exDateWait){ __exDateWait=false; __exGen++; SD=asOf(); CM=ym(asOf()); render(); } }   /* a view date sent during a save is applied now */
 
 /* R0-W1 SEC-04 (Slice B): resolve the shell's step-up re-auth across the srcdoc boundary.
    FAIL-OPEN ON SKEW: an older shell without the helper => TRUE => the action proceeds as today. */
@@ -521,8 +751,10 @@ function shellCtx(){
 function allowedRoles(){ var c=shellCtx(); return c.isOwner?['cashier','accounts','owner']:(c.isManager?['cashier','accounts']:['cashier']); }
 function role(){ var r=localStorage.getItem(K.role)||'cashier'; return allowedRoles().indexOf(r)>=0?r:'cashier'; }
 function setRole(r){
+  if(stBusy()) return;
   if(allowedRoles().indexOf(r)<0){ toast('That role is not available for the role signed in to the app','err'); render(); return; }
-  localStorage.setItem(K.role,r); render(); toast('Role: '+r,'ok');
+  if(!exWrite(function(){ localStorage.setItem(K.role,r); })){ render(); toast(ST_FAIL_CHG,'err'); return; }
+  render(); exSaved(function(){ toast('Role: '+r,'ok'); }, ST_FAIL_CHG, null, 'Role '+r);
 }
 /* Shared Super-Admin flag set by the shell (same key/pattern as the service module). */
 var adminModeKey='st_v2_admin_mode';
@@ -729,6 +961,8 @@ function computeDayStore(date,store){
 /* ═══════════════ RENDER ROUTER ═══════════════ */
 var CUR='dash';
 function go(s){
+  if(stBusy()) return;
+  __exGen++;   /* Fix 2: a view change starts new add attempts */
   CUR=s;
   document.querySelectorAll('.sec').forEach(function(x){x.classList.remove('active');});
   document.getElementById('sec-'+s).classList.add('active');
@@ -745,7 +979,7 @@ function render(){
   // #18: Audit tab visible to Super-Admin only. Hide the tab button for non-admins
   // (renderAudit also early-returns, so the log is never shown).
   var atb=document.getElementById('auditTabBtn'); if(atb) atb.classList.toggle('hide',!isSuperAdmin());
-  try{ var uc=getUdhaar().receivables.filter(function(r){return !r.void && udOut(r)>0;}).length; var up=document.getElementById('udhaarPill'); if(up){ up.textContent=uc; up.className='pill'+(uc?' red':''); } }catch(e){}
+  udPill();
   if(CUR==='dash') renderDash();
   if(CUR==='udhaar') renderUdhaar();
   if(CUR==='ledger') renderLedger();
@@ -756,7 +990,9 @@ function render(){
   if(CUR==='sync') renderSync(__fi);
   if(CUR==='close') renderClose();
   if(CUR==='audit') renderAudit();
+  exRelock();
 }
+function udPill(){ try{ var uc=getUdhaar().receivables.filter(function(r){return !r.void && udOut(r)>0;}).length; var up=document.getElementById('udhaarPill'); if(up){ up.textContent=uc; up.className='pill'+(uc?' red':''); } }catch(e){} }
 
 /* ═══════════════ DASHBOARD ═══════════════ */
 function renderDash(){
@@ -800,6 +1036,7 @@ function renderDash(){
   recurringNudge()+
   '<div class="card"><div class="card-h"><div><h3>Recent ledger entries</h3><p>Newest first</p></div><div class="actions"><button data-action="dashboard-open-all-ledger-entries" class="btn sm" onclick="go(\'ledger\')">All entries →</button></div></div>'+
     ledgerTable(led.slice().sort(function(a,b){return (b.date+b.createdAt).localeCompare(a.date+a.createdAt);}).slice(0,8),true)+'</div>';
+  exRelock();
 }
 function kpi(l,v,s,c){ return '<div class="kpi '+(c||'')+'"><div class="l">'+l+'</div><div class="v">'+v+'</div><div class="s">'+esc(s)+'</div></div>'; }
 
@@ -849,7 +1086,10 @@ function renderLedger(){
    '<div id="ledList"></div></div>';
   applyLF();
 }
-function setET(t){ window.__et=t; renderLedger(); }
+function setET(t){ if(stBusy()) return; __exGen++; window.__et=t; renderLedger(); }
+/* Fix 2: the add form's content, read the same way addEntry reads it (one attempt per content) */
+function exAddSig(){ var t=window.__et||'expense', s=function(id){ return String(val(id)).trim(); };
+  return JSON.stringify([t,val('f_date'),num(val('f_amt')),val('f_cat'),val('f_mode'),s('f_vendor'),val('f_firm'),val('f_store'),s('f_desc'),s('f_notes'),t==='expense'?num(val('f_gstamt')):0,t==='expense'?num(val('f_gstr')):0]); }
 function orgFirms(){ try{ var o=JSON.parse(localStorage.getItem('saagar_org_master_v1')||'null'); if(o&&Array.isArray(o.firms)){ var a=o.firms.filter(function(f){return f&&f.active!==false&&f.name;}).map(function(f){return f.name;}); if(a.length) return a; } }catch(e){} return ['Gold Mart','Saagar Traders','S.T. Bora & Co.','Arihant Steel']; }
 function fld(l,inner,cls){ return '<div class="fld '+(cls||'')+'"><label>'+l+'</label>'+inner+'</div>'; }
 function applyLF(){
@@ -862,6 +1102,7 @@ function applyLF(){
     return true;
   }).sort(function(a,b){return (b.date+b.createdAt).localeCompare(a.date+a.createdAt);});
   var __CAP=200; var __shown=rows.length>__CAP?rows.slice(0,__CAP):rows; document.getElementById('ledList').innerHTML = rows.length?((rows.length>__CAP?'<div class="muted small" style="padding:6px 4px">Showing the '+__CAP+' most recent of '+rows.length+' entries. Use the filters above (type / mode / month / search) to narrow.</div>':'')+ledgerTable(__shown,false)):'<div class="empty">No entries match.</div>';
+  exRelock();
 }
 function val(id){ var e=document.getElementById(id); return e?e.value:''; }
 function ledgerTable(rows,compact){
@@ -959,6 +1200,7 @@ function viewPhoto(id){
   });
 }
 function addEntry(){
+  if(stBusy()) return;
   var type=window.__et||'expense';
   var date=val('f_date'), amt=num(val('f_amt')), cat=val('f_cat'), mode=val('f_mode'),
       vendor=val('f_vendor').trim(), firm=val('f_firm'), store=val('f_store'), desc=val('f_desc').trim(), notes=val('f_notes').trim();
@@ -967,30 +1209,49 @@ function addEntry(){
   if(!desc){ toast('Description is required','err'); return; }
   if(isPast()){ toast('Historical view is read-only. Switch to today to add entries.','err'); return; }
   if(!validDate(date)){ toast('Pick a valid date for the entry','err'); return; }   /* U06-F04: blank date used to be saved as today, past the closed-day gate */
+  /* Fix 2: one attempt per form content; its id is reused on every retry, so the same form can never write two rows */
+  var __lbl=(type==='income'?'Income ':'Expense ')+nINR(amt)+' '+desc;
+  var __ok=function(){ toast('Saved — also reflected in '+date+' cash statement','ok');
+    if(type==='expense') budgetAlertToast(cat,date);   /* P1-19: chained budget alert */
+    renderLedger(); };
+  var __a=exAttempt('add',exAddSig,function(a){ return getLedger().some(function(x){ return x.id===a.id && !x.void; }); },'Earlier ledger entry also saved.',exClear(['f_amt','f_vendor','f_desc','f_notes','f_gstr','f_gstamt','f_photo']),[amt,desc],addEntry);
+  if(!__a) return;
+  if(exAttemptRetry(__a,__ok,__lbl)) return;
+  if(__exAddRun && Date.now()-__exAddRun<20000){ stSay(ST_WAIT); return; }   /* a tap while the photo of the last tap is read */
   if(getStmt(date).closed){ toast('That day’s cash statement is locked. Owner must reopen it first.','err'); return; }
   /* P1-18: month-lock gate — the month's tax feed was already generated */
   var __m=ym(date), __mLock=isMonthLocked(date);
   if(__mLock && !can('monthoverride')){ toast('Month '+__m+' is tax-locked — its tax feed was already generated. Owner override required.','err'); return; }
   var led=getLedger();
-  var dup=led.find(function(e){ return !e.void && e.date===date && Math.abs(e.amount-amt)<0.01 && e.description.toLowerCase()===desc.toLowerCase(); });
+  var dup=led.find(function(e){ return e.id!==__a.id && !e.void && e.date===date && Math.abs(e.amount-amt)<0.01 && e.description.toLowerCase()===desc.toLowerCase(); });
   if(dup && !confirm('A similar entry already exists for '+date+' ('+nINR(amt)+' — '+desc+'). Save anyway?')) return;
   if(gstAmt>amt && !confirm('GST amount ('+nINR(gstAmt)+') is more than the entry amount ('+nINR(amt)+'). Save anyway?')) return;   /* P1-17: warn, don't block */
   var __doSave=function(__ovRsn){                                    // P1-18 continuation: __ovRsn=null on the normal path, owner's reason on override
+  if(stBusy()) return;
+  __exAddRun=Date.now();
   readPhoto(function(photo){
-    var __eid=uid('e'); var __save=function(__bp){ var e=normEntry({id:__eid,type:type,date:date,amount:amt,category:cat,mode:mode,vendor:vendor,firm:firm,store:store,description:desc,notes:notes,gstAmount:gstAmt,gstRatePct:gstRPct,billPhoto:__bp,source:null,status:'pending',createdBy:role()});
-    var __fresh=getLedger(); __fresh.push(e); saveLedger(__fresh);   // P1-18: fresh re-read — the override modal adds a human-scale wait (exp-bug-01 pattern); `led` above stays dup-check-only
+    var __eid=__a.id; var __save=function(__bp){ __exAddRun=0;
+    if(__a.has() && !__a.fix){ exLedList(); exSaved(__ok, ST_FAIL, __a, __lbl); return; }   /* this attempt is already in the ledger: save only */
+    var e=normEntry({id:__eid,type:type,date:date,amount:amt,category:cat,mode:mode,vendor:vendor,firm:firm,store:store,description:desc,notes:notes,gstAmount:gstAmt,gstRatePct:gstRPct,billPhoto:__bp,source:null,status:'pending',createdBy:role()});
+    var __w=exWrite(function(){
+    var __fresh=getLedger(), __i=-1; __fresh.forEach(function(x,i){ if(x.id===__eid) __i=i; });
+    if(__i>=0){ e.createdAt=__fresh[__i].createdAt; if(!__bp) e.billPhoto=__fresh[__i].billPhoto; __fresh[__i]=e; } else __fresh.push(e);   /* Fix 2: a corrected unsaved entry keeps its id */
+    __a.fix=false; saveLedger(__fresh);   // P1-18: fresh re-read — the override modal adds a human-scale wait (exp-bug-01 pattern); `led` above stays dup-check-only
     if(vendor){ var vs=L(K.vend,[]); if(!vs.find(function(v){return v.name.toLowerCase()===vendor.toLowerCase();})){ vs.push({name:vendor}); S(K.vend,vs); } }
-    audit('ledger.create',type+' '+nINR(amt)+' · '+cat+' · '+date+' · '+desc);
+    if(__i>=0) audit('ledger.edit',__eid+' · corrected before save · '+nINR(amt)+' · '+desc);   /* Fix 2: one ledger.create per row; a correction is an edit line */
+    else audit('ledger.create',type+' '+nINR(amt)+' · '+cat+' · '+date+' · '+desc);
     if(__ovRsn){ audit('locked-month-override','add '+__eid+' · '+date+' · '+nINR(amt)+' · '+__ovRsn); markFeedStale(__m); }   // P1-18
-    toast('Saved — also reflected in '+date+' cash statement','ok');
-    if(type==='expense') budgetAlertToast(cat,date);   /* P1-19: chained budget alert */
-    renderLedger(); }; if(photo && SaagarModuleBridge.photo && SaagarModuleBridge.photo.enabled){ var __pid=SaagarModuleBridge.photo.refId('expense',__eid,'billPhoto'); SaagarModuleBridge.photo.put(__pid,photo).then(function(ok){ __save(ok?('@photo:'+__pid):photo); }, function(){ __save(photo); }); } else { __save(photo); }
+    });
+    exLedList();   /* Fix 2: the list shows the entry at once; the form is reset (renderLedger) only after the real save */
+    if(!__w){ toast(ST_FAIL,'err'); return; }
+    exSaved(__ok, ST_FAIL, __a, __lbl); }; if(photo && SaagarModuleBridge.photo && SaagarModuleBridge.photo.enabled){ var __pid=SaagarModuleBridge.photo.refId('expense',__eid,'billPhoto'); SaagarModuleBridge.photo.put(__pid,photo).then(function(ok){ __save(ok?('@photo:'+__pid):photo); }, function(){ __save(photo); }); } else { __save(photo); }
   });
   };
   if(!__mLock){ __doSave(null); return; }
   lockedMonthOverrideModal(__m,'entry',__doSave);
 }
 function editEntry(id){
+  if(stBusy()) return;
   if(isPast()){ toast('Historical view is read-only','err'); return; }
   var led=getLedger(), e=led.find(function(x){return x.id===id;}); if(!e) return;
   if(e.status==='approved'){ toast('Approved entry is locked','err'); return; }   // #19 lock
@@ -1000,6 +1261,7 @@ function editEntry(id){
      old and new months. m_rsn doubles as the override reason — no second field. */
   var __m=ym(e.date), __mLock=isMonthLocked(e.date);
   if(__mLock && !can('monthoverride')){ toast('Month '+__m+' is tax-locked — its tax feed was already generated. Only Owner can edit this entry.','err'); return; }
+  var __o=null, __logAt=null;   /* Fix 2: values before this modal's first save, and its edit-log line, so a changed retry updates the same record */
   modal('Edit entry',
     (__mLock?'<div class="banner warn" style="margin-bottom:10px">⚠ <div>Month '+__m+' is tax-locked. Saving records an Owner override and marks the '+__m+' tax feed stale.</div></div>':'')+
     fld('Amount','<input id="m_amt" type="number" value="'+e.amount+'">')+
@@ -1033,32 +1295,59 @@ function editEntry(id){
       var __hasFile=(function(){var f=document.getElementById('m_photo');return !!(f&&f.files&&f.files[0]);})();
       // Wave-5: whitelisted store tag (anything else → undefined = Unassigned).
       var __store=(function(){var s=val('m_store');return (s==='WLMHW'||s==='HEMW')?s:undefined;})();
-      var old={amount:fe.amount,category:fe.category,mode:fe.mode,store:fe.store||'Unassigned',description:fe.description};
+      if(!__o) __o={amount:fe.amount,category:fe.category,mode:fe.mode,store:fe.store,description:fe.description,billPhoto:fe.billPhoto,gstAmount:fe.gstAmount,gstRatePct:fe.gstRatePct};
+      var old={amount:__o.amount,category:__o.category,mode:__o.mode,store:__o.store||'Unassigned',description:__o.description};
       var __new={amount:na,category:val('m_cat'),mode:val('m_mode'),store:__store||'Unassigned',description:val('m_desc').trim()};
-      if(__hasFile){ old.billPhoto=fe.billPhoto?'(present)':'(none)'; __new.billPhoto='(changed)'; }
+      if(__hasFile){ old.billPhoto=__o.billPhoto?'(present)':'(none)'; __new.billPhoto='(changed)'; }
       /* P1-17: expense rows only, so income-row editLogs are unchanged. */
-      if(e.type==='expense'){ old.gstAmount=fe.gstAmount||0; old.gstRatePct=fe.gstRatePct||0;
+      if(e.type==='expense'){ old.gstAmount=__o.gstAmount||0; old.gstRatePct=__o.gstRatePct||0;
                               __new.gstAmount=ngA||0; __new.gstRatePct=ngR||0; }
       fe.amount=na; fe.category=val('m_cat'); fe.mode=val('m_mode'); fe.store=__store; fe.description=val('m_desc').trim(); fe.gstAmount=ngA>0?ngA:undefined; fe.gstRatePct=ngR>0?ngR:undefined;
-      fe.editLog.push({at:new Date().toISOString(),by:role(),old:old,new:__new,reason:rsn});
+      if(__logAt){ var __la=__logAt; fe.editLog=fe.editLog.filter(function(l){ return !(l&&l.at===__la); }); }   /* a changed retry replaces this modal's own line */
+      __logAt=new Date().toISOString();
+      fe.editLog.push({at:__logAt,by:role(),old:old,new:__new,reason:rsn});
       /* P1-18 TOCTOU: re-check the lock at COMMIT time — a feed generated while this modal was
          open must still get the override audit + stale flag (m_rsn already carries the reason). */
       var __lockNow=__mLock||isMonthLocked(fe.date);
-      var __commit=function(){ saveLedger(fresh); audit('ledger.edit',fe.id+' · '+rsn); if(__lockNow){ audit('locked-month-override','edit '+fe.id+' · '+fe.date+' · '+rsn); markFeedStale(ym(fe.date)); } toast('Updated','ok'); if(fe.type==='expense') budgetAlertToast(fe.category,fe.date); renderLedger(); };
-      if(!__hasFile){ __commit(); return true; }
+      /* Fix 2: write, redraw the list at once; "Updated" and the modal close wait for the real save (exModalSaved returns false) */
+      /* Fix 2 (R2-M1): a new bill photo is stored under a NEW photo id (never over the entry's existing photo). The record points to it
+         only after the edit's own save answered true (second small write + save); on timeout, Cancel or a failed save the old photo and
+         the record's pointer stay as they were. */
+      var __np=null;
+      var __done2=function(){ toast('Updated','ok'); if(fe.type==='expense') budgetAlertToast(fe.category,fe.date); renderLedger(); };
+      var __commit=function(){ var __w=exWrite(function(){ saveLedger(fresh); audit('ledger.edit',fe.id+' · '+rsn); if(__lockNow){ audit('locked-month-override','edit '+fe.id+' · '+fe.date+' · '+rsn); markFeedStale(ym(fe.date)); } });
+        exLedList(); if(!__w){ toast(ST_FAIL,'err'); return false; }
+        return exModalSaved(function(){
+          if(__np===null){ __done2(); return; }
+          if(!getLedger().some(function(x){ return x.id===fe.id; })){ toast('This entry no longer exists, so the new bill photo was not attached.','warn'); return; }   /* no "Updated" for a vanished row */
+          var __p=__np, __pw=exWrite(function(){ var l=getLedger(), r=l.find(function(x){ return x.id===fe.id; }); if(r){ r.billPhoto=__p; saveLedger(l); } });
+          exLedList();
+          if(!__pw){ toast(ST_FAIL,'err'); return; }
+          exSaved(__done2, ST_FAIL, null, 'Bill photo of '+fe.description);
+        }, ST_FAIL, 'Edit of '+fe.description); };
+      if(!__hasFile){ return __commit(); }
       // Async photo path (mirrors addEntry): non-photo edits are ALWAYS committed, photo never lost —
       // only downgraded to inline base64 if SaagarPhoto is absent/fails.
-      readEditPhoto('m_photo',function(photo){
-        if(!photo){ __commit(); return; }   // oversize/decode fail already toasted by helper
-        if(SaagarModuleBridge.photo && SaagarModuleBridge.photo.enabled){
-          var pid=SaagarModuleBridge.photo.refId('expense',fe.id,'billPhoto');
-          SaagarModuleBridge.photo.put(pid,photo).then(function(ok){ fe.billPhoto=ok?('@photo:'+pid):photo; __commit(); }, function(){ fe.billPhoto=photo; __commit(); });
-        } else { fe.billPhoto=photo; __commit(); }
+      /* Fix 2: the modal stays open until the photo is stored and the real save answers. A time limit (EX_PHOTO_MS) ends the wait with
+         the failure text; after the time limit, Cancel or another modal, a late photo commits nothing. */
+      var __g=__exModalGen;
+      return new Promise(function(__res){
+        var __done=false, __fin=function(v){ if(__done) return; __done=true; clearTimeout(__t); __res(v); };
+        var __t=setTimeout(function(){ if(__done) return; __fin(false); if(__g===__exModalGen) toast(ST_FAIL,'err'); }, EX_PHOTO_MS);
+        var __go=function(){ if(__done) return; if(__g!==__exModalGen){ __fin(false); return; } __fin(__commit()); };
+        try{ readEditPhoto('m_photo',function(photo){
+          if(__done) return;
+          if(!photo){ __go(); return; }   // oversize/decode fail already toasted by helper
+          if(SaagarModuleBridge.photo && SaagarModuleBridge.photo.enabled){
+            var pid=SaagarModuleBridge.photo.refId('expense',fe.id+'-'+uid('v'),'billPhoto');   /* attempt-specific photo id */
+            SaagarModuleBridge.photo.put(pid,photo).then(function(ok){ if(__done) return; __np=ok?('@photo:'+pid):photo; __go(); }, function(){ if(__done) return; __np=photo; __go(); });
+          } else { __np=photo; __go(); }
+        }); }catch(__x){ __fin(false); toast(ST_FAIL,'err'); }
       });
-      return true;   // let modal close now; persistence completes async and re-renders
     });
 }
 function voidEntry(id){
+  if(stBusy()) return;
   if(isPast()){ toast('Historical view is read-only','err'); return; }
   if(!can('void')){ toast('Your role cannot void entries','err'); return; }
   var led=getLedger(), e=led.find(function(x){return x.id===id;}); if(!e) return;
@@ -1088,20 +1377,25 @@ function voidEntry(id){
       var fresh=getLedger(), fe=fresh.find(function(x){return x.id===id;});
       if(!fe){ fresh=led; fe=e; }
       fe.void=true; fe.voidReason=val('v_r')+(val('v_n')?(' — '+val('v_n')):'');
+      var __w=exWrite(function(){
       saveLedger(fresh); audit('ledger.void',fe.id+' · '+fe.voidReason);
       if(__lockNow){ audit('locked-month-override','void '+fe.id+' · '+fe.date+' · '+fe.voidReason); markFeedStale(ym(fe.date)); }   // P1-18 (lock re-checked at commit)
-      toast('Entry voided (kept for audit)','ok'); renderLedger(); return true;
+      });
+      exLedList(); if(!__w){ toast(ST_FAIL_CHG,'err'); return false; }
+      return exModalSaved(function(){ toast('Entry voided (kept for audit)','ok'); renderLedger(); }, ST_FAIL_CHG, 'Void of '+fe.description);
     });
 }
 /* #19: Super-Admin approves a PENDING entry → status "approved", which LOCKS it
    (edit/void denied above). Admin-only; only acts on pending entries. */
 function approveEntry(id){
+  if(stBusy()) return;
   if(!isSuperAdmin()){ toast('Super Admin only','err'); return; }
   var led=getLedger(), e=led.find(function(x){return x.id===id;}); if(!e) return;
   if(e.status!=='pending'){ toast('Only pending entries can be approved','warn'); return; }
   e.status='approved'; e.approvedBy=role(); e.approvedAt=new Date().toISOString();
-  saveLedger(led); audit('ledger.approve',e.id+' · '+nINR(e.amount)+' · '+e.description);
-  toast('Entry approved & locked','ok'); renderLedger();
+  var __w=exWrite(function(){ saveLedger(led); audit('ledger.approve',e.id+' · '+nINR(e.amount)+' · '+e.description); });
+  exLedList(); if(!__w){ toast(ST_FAIL_CHG,'err'); return; }
+  exSaved(function(){ toast('Entry approved & locked','ok'); renderLedger(); }, ST_FAIL_CHG, null, 'Approval of '+e.description);
 }
 function exportLedgerCSV(){
   var rows=[['Date','Firm','Type','Category','Mode','Vendor','Description','Amount','Source','Void','VoidReason','CreatedBy','Store','GSTAmt','GSTRate%']];
@@ -1217,21 +1511,33 @@ function recurringCard(){
     list+form+'</div>';
 }
 function addRecTpl(){
+  if(stBusy()) return;
   if(isPast()){ toast('Historical view is read-only','err'); return; }
   if(!can('recurring')){ toast('Accounts / Owner only','err'); return; }
   var name=val('rt_name').trim(), amt=num(val('rt_amt')), day=Math.floor(num(val('rt_day')));
   if(!name){ toast('Template name is required','err'); return; }
   if(!(amt>0)){ toast('Enter a typical amount greater than 0','err'); return; }
   if(!(day>=1&&day<=31)){ toast('Due day must be between 1 and 31','err'); return; }
+  var __ids=['rt_name','rt_amt','rt_day','rt_cat','rt_mode','rt_vendor','rt_firm','rt_store'];
+  var __ok=function(){ toast('Recurring template added','ok'); renderLedger(); }, __lbl='Template '+name+' '+nINR(amt);
+  var __a=exAttempt('rectpl',exSigOf(__ids),function(a){ return getRecTpls().some(function(x){ return x.id===a.id; }); },'Earlier recurring template also saved.',exClear(['rt_name','rt_amt','rt_vendor']),[name,amt],addRecTpl);
+  if(!__a) return;
+  if(exAttemptRetry(__a,__ok,__lbl)) return;   /* Fix 2: this attempt is already stored = save only, no second template */
   var tpls=getRecTpls();
-  if(tpls.find(function(x){return x.name.toLowerCase()===name.toLowerCase();}) &&
+  if(!__a.fix && tpls.find(function(x){return x.name.toLowerCase()===name.toLowerCase();}) &&
      !confirm('A template named "'+name+'" already exists. Add another?')) return;
-  tpls.push(normRecTpl({name:name,amount:amt,category:val('rt_cat'),mode:val('rt_mode'),
-    vendor:val('rt_vendor').trim(),firm:val('rt_firm'),store:val('rt_store'),dueDay:day,active:true,createdBy:role()}));
-  saveRecTpls(tpls); audit('recurring.add',name+' · '+nINR(amt)+' · day '+day);
-  toast('Recurring template added','ok'); renderLedger();
+  var __t=normRecTpl({id:__a.id,name:name,amount:amt,category:val('rt_cat'),mode:val('rt_mode'),
+    vendor:val('rt_vendor').trim(),firm:val('rt_firm'),store:val('rt_store'),dueDay:day,active:true,createdBy:role()});
+  var __ti=-1; tpls.forEach(function(x,i){ if(x.id===__t.id) __ti=i; });
+  if(__ti>=0){ __t.createdAt=tpls[__ti].createdAt; tpls[__ti]=__t; } else tpls.push(__t);   /* Fix 2: a corrected unsaved template keeps its id */
+  __a.fix=false;
+  var __w=exWrite(function(){ saveRecTpls(tpls); audit(__ti>=0?'recurring.edit':'recurring.add',(__ti>=0?__t.id+' · corrected before save · ':'')+name+' · '+nINR(amt)+' · day '+day); });
+  exKeep(__ids,renderLedger);
+  if(!__w){ toast(ST_FAIL,'err'); return; }
+  exSaved(__ok, ST_FAIL, __a, __lbl);
 }
 function editRecTpl(id){
+  if(stBusy()) return;
   if(isPast()){ toast('Historical view is read-only','err'); return; }
   if(!can('recurring')){ toast('Accounts / Owner only','err'); return; }
   var tpls=getRecTpls(), t=tpls.find(function(x){return x.id===id;}); if(!t) return;
@@ -1255,27 +1561,35 @@ function editRecTpl(id){
       t.name=name; t.amount=amt; t.category=val('re_cat'); t.mode=val('re_mode'); t.dueDay=day;
       t.vendor=val('re_vendor').trim(); t.firm=val('re_firm');
       t.store=(function(){var s=val('re_store');return (s==='WLMHW'||s==='HEMW')?s:undefined;})();
-      saveRecTpls(tpls); audit('recurring.edit',t.id+' · '+name+' · '+nINR(amt)+' · day '+day);
-      toast('Template updated','ok'); renderLedger(); return true;
+      var __w=exWrite(function(){ saveRecTpls(tpls); audit('recurring.edit',t.id+' · '+name+' · '+nINR(amt)+' · day '+day); });
+      renderLedger(); if(!__w){ toast(ST_FAIL,'err'); return false; }
+      return exModalSaved(function(){ toast('Template updated','ok'); }, ST_FAIL, 'Template '+name+' edit');
     });
 }
 function toggleRecTpl(id){
+  if(stBusy()) return;
   if(isPast()){ toast('Historical view is read-only','err'); return; }
   if(!can('recurring')){ toast('Accounts / Owner only','err'); return; }
   var tpls=getRecTpls(), t=tpls.find(function(x){return x.id===id;}); if(!t) return;
-  t.active=!t.active; saveRecTpls(tpls);
-  audit('recurring.toggle',t.name+' → '+(t.active?'active':'inactive'));
-  toast(t.name+(t.active?' activated':' deactivated'),'ok'); renderLedger();
+  t.active=!t.active;
+  var __w=exWrite(function(){ saveRecTpls(tpls);
+  audit('recurring.toggle',t.name+' → '+(t.active?'active':'inactive')); });
+  renderLedger(); if(!__w){ toast(ST_FAIL_CHG,'err'); return; }
+  exSaved(function(){ toast(t.name+(t.active?' activated':' deactivated'),'ok'); }, ST_FAIL_CHG, null, 'Template '+t.name+(t.active?' on':' off'));
 }
 function delRecTpl(id){
+  if(stBusy()) return;
   if(isPast()){ toast('Historical view is read-only','err'); return; }
   if(!can('recurring')){ toast('Accounts / Owner only','err'); return; }
   var tpls=getRecTpls(), t=tpls.find(function(x){return x.id===id;}); if(!t) return;
   if(!confirm('Delete template "'+t.name+'"? Ledger entries already posted from it are kept.')) return;
-  saveRecTpls(tpls.filter(function(x){return x.id!==id;}));
-  audit('recurring.remove',t.name); toast('Template deleted','ok'); renderLedger();
+  var __w=exWrite(function(){ saveRecTpls(tpls.filter(function(x){return x.id!==id;}));
+  audit('recurring.remove',t.name); });
+  renderLedger(); if(!__w){ toast(ST_FAIL_CHG,'err'); return; }
+  exSaved(function(){ toast('Template deleted','ok'); }, ST_FAIL_CHG, null, 'Template '+t.name+' deleted');
 }
 function postRecurring(id){
+  if(stBusy()) return;
   if(isPast()){ toast('Historical view is read-only. Switch to today to post.','err'); return; }
   var t=getRecTpls().find(function(x){return x.id===id;}); if(!t) return;
   if(!t.active){ toast('Template is inactive — activate it to post','warn'); return; }
@@ -1290,6 +1604,7 @@ function postRecurring(id){
   var __mLock=isMonthLocked(date);
   if(__mLock && !can('monthoverride')){ toast('Month '+mm+' is tax-locked — its tax feed was already generated. Owner override required.','err'); return; }
   var already=getLedger().filter(function(e){return !e.void && e.sourceRef===ref;});
+  var __rid=uid('e');   /* Fix 2: one ledger row id for this modal: a retry (changed amount, or after a failed write) updates that row */
   modal('Post recurring — '+esc(t.name),
     (__mLock?'<div class="banner warn" style="margin-bottom:10px">⚠ <div>Month '+mm+' is tax-locked. Posting records an Owner override and marks the '+mm+' tax feed stale.</div></div>':'')+
     (already.length?'<div class="banner warn">⚠ <div>Already posted for '+mm+' ('+already.length+
@@ -1306,37 +1621,45 @@ function postRecurring(id){
       if(__mLock){ rsn=val('rp_rsn').trim(); if(!rsn){ toast('Override reason is required','err'); return false; } }
       /* R0-W1 SEC-04: locked-month override only — do not remove the __mLock guard. */
       if(__mLock && !await stReauth('Post a recurring entry into the tax-locked month'))return false;
-      commitRecurringPost(t,amt,rsn);
-      return true;
+      var __r=commitRecurringPost(t,amt,rsn,__rid);   /* Fix 2: a function = written, its message waits for the real save; false = the write failed */
+      if(typeof __r==='function') return exModalSaved(__r, ST_FAIL, 'Recurring post '+t.name);
+      return __r!==false;
     });
 }
 /* pure commit (modal-driven via postRecurring; 3-arg since Wave-10 Phase A so the
    P1-18 override lands without reopening this signature — ovRsn is the locked-month
    override reason, null on the normal path). */
-function commitRecurringPost(t,amt,ovRsn){
+function commitRecurringPost(t,amt,ovRsn,rowId){
   var date=todayStr(), mm=ym(date), ref='rec:'+t.id+':'+mm;
   if(isPast()){ toast('Historical view is read-only','err'); return; }                       // defence in depth
   if(getStmt(date).closed){ toast('Day locked — reopen first','err'); return; }              // re-check: modal may sit open across a close
   /* P1-18: defensive month-lock gate — the modal may sit open across a feed generate. */
   if(isMonthLocked(date) && !ovRsn){ if(!can('monthoverride')){ toast('Month '+mm+' is tax-locked — its tax feed was already generated. Owner override required.','err'); } else { toast('Override reason is required','err'); } return; }
   var led=getLedger();                                                                        // FRESH read inside the commit (exp-bug-01 pattern)
-  led.push(normEntry({id:uid('e'),type:'expense',date:date,amount:amt,category:t.category,
+  var __rid=rowId||uid('e'), __row=led.find(function(x){ return x.id===__rid; });
+  if(__row) __row.amount=amt;   /* Fix 2: the same modal's row already exists (retry): update it, never a second row */
+  else led.push(normEntry({id:__rid,type:'expense',date:date,amount:amt,category:t.category,
     mode:t.mode,vendor:t.vendor,firm:t.firm,store:t.store,description:t.name+' — '+mm,
     source:'recurring',sourceRef:ref,status:'pending',createdBy:role()}));
+  var __w=exWrite(function(){
   saveLedger(led);
   if(t.vendor){ var vs=L(K.vend,[]); if(!vs.find(function(v){return v.name.toLowerCase()===t.vendor.toLowerCase();})){ vs.push({name:t.vendor}); S(K.vend,vs); } }   // mirrors addEntry vendor auto-add
   audit('recurring.post',t.name+' · '+nINR(amt)+' · '+mm);
   if(ovRsn){ audit('locked-month-override','recurring '+t.id+' · '+date+' · '+nINR(amt)+' · '+ovRsn); markFeedStale(mm); }   // P1-18
+  });
+  render();
+  if(!__w){ toast(ST_FAIL,'err'); return false; }
+  return function(){   /* Fix 2: shown by the caller only after the real save */
   toast('Posted '+t.name+' '+nINR(amt)+' — also in today’s cash statement','ok');
   budgetAlertToast(t.category,date);   // P1-19: rent/salary are the biggest budget heads — the live alert applies here too
-  render();
+  };
 }
 
 /* ═══════════════ CASH STATEMENT (auto, locked rows) ═══════════════ */
 var SD=asOf();
 /* Wave-5: per-store scope. '' = All (business) = today's exact behaviour. */
 var SST='';
-function setSST(s){ SST=s; renderStmt(); }
+function setSST(s){ if(stBusy()) return; __exGen++; SST=s; renderStmt(); }
 /* Wave-5: segmented scope control [ All (business) | store… ] shown atop the tab. */
 function stScopeBar(){
   var btns='<button data-action="filter-statement-all-stores" data-saagar-args="'+jargs('')+'" class="'+(SST===''?'on inc':'')+'">All (business)</button>'+
@@ -1402,6 +1725,7 @@ function renderStmt(){
    '</div>'+
    '<div class="small muted" style="margin-top:8px">Carry-forward to next day = counted cash − bank deposit = <b>'+nINR(Math.max(counted-bankDep,0))+'</b></div>'+
   '</div>';
+  exRelock();
 }
 /* Wave-5: per-store cash-drawer statement (SST is a store code). Mirrors the
    business view but scoped to that drawer via computeDayStore + st.byStore[store].
@@ -1450,6 +1774,7 @@ function renderStmtStore(store){
    '</div>'+
    '<div class="small muted" style="margin-top:8px">Carry-forward to next day = counted cash − bank deposit = <b>'+nINR(Math.max(counted-bankDep,0))+'</b></div>'+
   '</div>';
+  exRelock();
 }
 /* PRINT: rebuild the Cash Statement for SD as a self-contained doc for the on-screen
    preview bridge. Uses ONLY the shared .stp-* theme injected by the shell. */
@@ -1541,13 +1866,17 @@ function denoBoxStore(store,title,kind,data,locked){
    '</div><div class="st-row tot" style="margin-top:8px"><span>Total</span><span>'+nINR(denoTotal(data))+'</span></div></div></div>';
 }
 function setDeno(kind,v,val){
+  if(stBusy()) return;
   if(SD<todayStr()){ toast('Historical view is read-only','err'); return; }   // no writes on a past-date read
   var st=getStmt(SD); var key=kind==='phys'?'physDeno':'bankDeno';
-  st[key]=st[key]||{}; st[key][v]=num(val); saveStmt(st);
+  st[key]=st[key]||{}; st[key][v]=num(val);
+  /* Fix 2: typing a count is a silent autosave (no message, no lock per key); Close & lock waits for the real save */
+  if(!exWrite(function(){ saveStmt(st); })) toast(ST_FAIL_CHG,'err');
   // light refresh of totals only
   renderStmt();
 }
 function closeDay(){
+  if(stBusy()) return;
   if(SD<todayStr()){ toast('Historical view is read-only — close is available only for today','err'); return; }
   var d=computeDay(SD), st=getStmt(SD);
   var counted=denoTotal(st.physDeno), delta=counted-d.expectedClosing;
@@ -1559,26 +1888,39 @@ function closeDay(){
       fld('Detail','<input id="mm_n" placeholder="explain the difference">','full'),
       function(){
         var rsn=val('mm_r')+(val('mm_n')?(' — '+val('mm_n')):'');
-        st.mismatchReason=rsn; finishClose(st,d); return true;
+        st.mismatchReason=rsn; return finishClose(st,d,true);
       });
     return;
   }
   finishClose(st,d);
 }
-function finishClose(st,d){
+/* Fix 2: inModal=true -> returns the modal callback's value (the reason modal closes only after the real save) */
+function finishClose(st,d,inModal){
   st.openingBalance=d.opening; st.closed=true; st.closedAt=new Date().toISOString(); st.closedBy=role(); st.approved=false;
+  var __sd=SD;
+  var __w=exWrite(function(){
   saveStmt(st);
   audit('stmt.close',SD+' · expected '+nINR(d.expectedClosing)+' · counted '+nINR(denoTotal(st.physDeno))+(st.mismatchReason?(' · '+st.mismatchReason):''));
-  toast('Day '+SD+' closed & locked','ok'); renderStmt();
+  });
+  renderStmt();
+  if(!__w){ toast(ST_FAIL_CHG,'err'); return false; }
+  var __ok=function(){ toast('Day '+__sd+' closed & locked','ok'); };
+  if(inModal) return exModalSaved(__ok,ST_FAIL_CHG,'Day '+__sd+' closed');
+  exSaved(__ok,ST_FAIL_CHG,null,'Day '+__sd+' closed');
 }
 function approveDay(){
+  if(stBusy()) return;
   if(SD<todayStr()){ toast('Historical view is read-only','err'); return; }
   var st=getStmt(SD); if(!st.closed){ toast('Close the day first','err'); return; }
   if(role()==='cashier'){ toast('Cashier cannot approve own day','err'); return; }
-  st.approved=true; st.approvedBy=role(); st.approvedAt=new Date().toISOString(); saveStmt(st);
-  audit('stmt.approve',SD+' approved'); toast('Day approved','ok'); renderStmt();
+  st.approved=true; st.approvedBy=role(); st.approvedAt=new Date().toISOString();
+  var __w=exWrite(function(){ saveStmt(st);
+  audit('stmt.approve',SD+' approved'); });
+  renderStmt(); if(!__w){ toast(ST_FAIL_CHG,'err'); return; }
+  exSaved(function(){ toast('Day approved','ok'); }, ST_FAIL_CHG, null, 'Day '+SD+' approved');
 }
 function reopenDay(){
+  if(stBusy()) return;
   if(SD<todayStr()){ toast('Historical view is read-only','err'); return; }
   if(!can('reopen')){ toast('Only Owner can reopen','err'); return; }
   var st=getStmt(SD);
@@ -1590,7 +1932,9 @@ function reopenDay(){
       if(!can('reopen')){ toast('Only Owner can reopen','err'); return true; }
       st=getStmt(SD);
       st.closed=false; st.approved=false; st.reopenReason=val('ro_r')+(val('ro_n')?(' — '+val('ro_n')):'');
-      saveStmt(st); audit('stmt.reopen',SD+' · '+st.reopenReason); toast('Day reopened','warn'); renderStmt(); return true;
+      var __w=exWrite(function(){ saveStmt(st); audit('stmt.reopen',SD+' · '+st.reopenReason); });
+      renderStmt(); if(!__w){ toast(ST_FAIL_CHG,'err'); return false; }
+      return exModalSaved(function(){ toast('Day reopened','warn'); }, ST_FAIL_CHG, 'Day '+SD+' reopened');
     });
 }
 
@@ -1604,20 +1948,31 @@ function stSub(st,store){
   return st.byStore[store];
 }
 function setDenoStore(store,kind,v,valv){
+  if(stBusy()) return;
   if(SD<todayStr()){ toast('Historical view is read-only','err'); return; }
   var st=getStmt(SD); var sub=stSub(st,store); var key=kind==='phys'?'physDeno':'bankDeno';
-  sub[key]=sub[key]||{}; sub[key][v]=num(valv); saveStmt(st); renderStmt();
+  sub[key]=sub[key]||{}; sub[key][v]=num(valv);
+  if(!exWrite(function(){ saveStmt(st); })) toast(ST_FAIL_CHG,'err');   /* Fix 2: silent autosave, like setDeno */
+  renderStmt();
 }
 function closeStoreDay(store){
+  if(stBusy()) return;
   if(SD<todayStr()){ toast('Historical view is read-only — close is available only for today','err'); return; }
   if(!can('close')){ toast('Your role cannot close the day','err'); return; }
   var st=getStmt(SD); var sub=stSub(st,store); var d=computeDayStore(SD,store);
   var counted=denoTotal(sub.physDeno), delta=counted-d.expectedClosing;
-  var fin=function(){
+  var fin=function(inModal){
     sub.openingBalance=d.opening; sub.closed=true; sub.closedAt=new Date().toISOString(); sub.closedBy=role(); sub.approved=false;
+    var __sd=SD;
+    var __w=exWrite(function(){
     saveStmt(st);
     audit('stmt.close.store',SD+' · '+store+' · exp '+nINR(d.expectedClosing)+' · counted '+nINR(counted)+(sub.mismatchReason?(' · '+sub.mismatchReason):''));
-    toast(storeName(store)+' drawer closed for '+SD,'ok'); renderStmt();
+    });
+    renderStmt();
+    if(!__w){ toast(ST_FAIL_CHG,'err'); return false; }
+    var __ok=function(){ toast(storeName(store)+' drawer closed for '+__sd,'ok'); };
+    if(inModal) return exModalSaved(__ok,ST_FAIL_CHG,storeName(store)+' drawer '+__sd+' closed');
+    exSaved(__ok,ST_FAIL_CHG,null,storeName(store)+' drawer '+__sd+' closed');
   };
   if(counted===0){ if(!confirm('No cash counted for '+storeName(store)+'. Close anyway?')) return; }
   if(Math.abs(delta)>=1){
@@ -1625,20 +1980,25 @@ function closeStoreDay(store){
       '<p class="small" style="margin-bottom:10px">Counted '+nINR(counted)+' vs expected '+nINR(d.expectedClosing)+' ('+(delta>0?'+':'')+nINR(delta)+'). Per SOP a reason must be recorded.</p>'+
       fld('Reason','<select id="mm_r">'+REASONS.map(function(r){return '<option>'+r+'</option>';}).join('')+'</select>')+
       fld('Detail','<input id="mm_n" placeholder="explain the difference">','full'),
-      function(){ sub.mismatchReason=val('mm_r')+(val('mm_n')?(' — '+val('mm_n')):''); fin(); return true; });
+      function(){ sub.mismatchReason=val('mm_r')+(val('mm_n')?(' — '+val('mm_n')):''); return fin(true); });
     return;
   }
   fin();
 }
 function approveStoreDay(store){
+  if(stBusy()) return;
   if(SD<todayStr()){ toast('Historical view is read-only','err'); return; }
   var st=getStmt(SD); var sub=stSub(st,store);
   if(!sub.closed){ toast('Close the drawer first','err'); return; }
   if(role()==='cashier'){ toast('Cashier cannot approve own day','err'); return; }
-  sub.approved=true; sub.approvedBy=role(); sub.approvedAt=new Date().toISOString(); saveStmt(st);
-  audit('stmt.approve.store',SD+' · '+store+' approved'); toast(storeName(store)+' drawer approved','ok'); renderStmt();
+  sub.approved=true; sub.approvedBy=role(); sub.approvedAt=new Date().toISOString();
+  var __w=exWrite(function(){ saveStmt(st);
+  audit('stmt.approve.store',SD+' · '+store+' approved'); });
+  renderStmt(); if(!__w){ toast(ST_FAIL_CHG,'err'); return; }
+  exSaved(function(){ toast(storeName(store)+' drawer approved','ok'); }, ST_FAIL_CHG, null, storeName(store)+' drawer approved');
 }
 function reopenStoreDay(store){
+  if(stBusy()) return;
   if(SD<todayStr()){ toast('Historical view is read-only','err'); return; }
   if(!can('reopen')){ toast('Only Owner can reopen','err'); return; }
   var st=getStmt(SD); var sub=stSub(st,store);
@@ -1650,7 +2010,9 @@ function reopenStoreDay(store){
       if(!can('reopen')){ toast('Only Owner can reopen','err'); return true; }
       st=getStmt(SD); sub=stSub(st,store);
       sub.closed=false; sub.approved=false; sub.reopenReason=val('ro_r')+(val('ro_n')?(' — '+val('ro_n')):'');
-      saveStmt(st); audit('stmt.reopen.store',SD+' · '+store+' · '+sub.reopenReason); toast(storeName(store)+' drawer reopened','warn'); renderStmt(); return true;
+      var __w=exWrite(function(){ saveStmt(st); audit('stmt.reopen.store',SD+' · '+store+' · '+sub.reopenReason); });
+      renderStmt(); if(!__w){ toast(ST_FAIL_CHG,'err'); return false; }
+      return exModalSaved(function(){ toast(storeName(store)+' drawer reopened','warn'); }, ST_FAIL_CHG, storeName(store)+' drawer reopened');
     });
 }
 
@@ -1676,11 +2038,33 @@ function renderPetty(){
     fld('Category','<select id="pt_c"'+dis+'>'+EXP_CATS.map(function(c){return '<option>'+c+'</option>';}).join('')+'</select>')+
     fld('For','<input id="pt_d" placeholder="tea / auto / sundry"'+dis+'>','full')+
    '</div><button data-action="record-petty-cash-disbursement" class="btn p" style="margin-top:12px" onclick="pettyOut()"'+dis+'>Record disbursement</button></div>';
+  exRelock();
 }
-function setFloat(){ if(isPast()){ toast('Historical view is read-only','err'); return; } var pt=L(K.petty,{float:0,history:[]}); var add=num(val('pt_f')); if(add<=0){toast('Enter amount','err');return;} pt.float+=add; pt.history.push({at:new Date().toISOString(),by:role(),add:add}); S(K.petty,pt); audit('petty.float','+'+nINR(add)); toast('Float updated','ok'); renderPetty(); }
+var EX_PETTY_IDS=['pt_f','pt_a','pt_c','pt_d'];
+function setFloat(){ if(stBusy()) return; if(isPast()){ toast('Historical view is read-only','err'); return; } var pt=L(K.petty,{float:0,history:[]}); var add=num(val('pt_f')); if(add<=0){toast('Enter amount','err');return;}
+  var __ok=function(){ toast('Float updated','ok'); renderPetty(); }, __lbl='Petty float +'+nINR(add);
+  var __a=exAttempt('float',exSigOf(['pt_f']),function(a){ var h=L(K.petty,{history:[]}).history; return !!a.at&&Array.isArray(h)&&h.some(function(x){ return x&&x.at===a.at; }); },'Earlier float top-up also saved.',exClear(['pt_f']),[add],setFloat);
+  if(!__a) return;
+  if(exAttemptRetry(__a,__ok,__lbl)) return;   /* Fix 2: this top-up is already stored = save only, the float is not added twice */
+  if(!__a.at){ var __tm=Date.now(), __hs=Array.isArray(pt.history)?pt.history:[];   /* a stamp no other top-up has (two taps in one millisecond) */
+    while(__hs.some(function(x){ return x&&x.at===new Date(__tm).toISOString(); })) __tm++;
+    __a.at=new Date(__tm).toISOString(); }
+  var __h=null; if(Array.isArray(pt.history)) pt.history.forEach(function(x){ if(x&&x.at===__a.at) __h=x; });
+  if(__h){ pt.float+=add-num(__h.add); __h.add=add; }   /* Fix 2: a corrected unsaved top-up changes that top-up */
+  else { pt.float+=add; pt.history.push({at:__a.at,by:role(),add:add}); }
+  __a.fix=false;
+  var __w=exWrite(function(){ S(K.petty,pt); audit(__h?'petty.float.edit':'petty.float',(__h?'corrected before save · ':'')+'+'+nINR(add)); });
+  exKeep(EX_PETTY_IDS,renderPetty);
+  if(!__w){ toast(ST_FAIL,'err'); return; }
+  exSaved(__ok, ST_FAIL, __a, __lbl); }
 function pettyOut(){
+  if(stBusy()) return;
   if(isPast()){ toast('Historical view is read-only','err'); return; }
   var a=num(val('pt_a')); if(a<=0){toast('Enter amount','err');return;}
+  var __ok=function(){ toast('Posted to ledger (Cash expense)','ok'); renderPetty(); }, __lbl='Petty '+nINR(a)+' '+(val('pt_d')||'sundry');
+  var __a=exAttempt('petty',exSigOf(['pt_a','pt_c','pt_d']),function(at){ return getLedger().some(function(x){ return x.id===at.id && !x.void; }); },'Earlier petty disbursement also saved.',exClear(['pt_a','pt_d']),[a,val('pt_d')],pettyOut);
+  if(!__a) return;
+  if(exAttemptRetry(__a,__ok,__lbl)) return;   /* Fix 2: this disbursement is already stored = save only, no second row */
   if(getStmt(todayStr()).closed){ toast('Today’s cash statement is locked. Owner must reopen it first.','err'); return; }   /* U06-F02 */
   var __pt=L(K.petty,{float:0,history:[]}), __spent=getLedger().filter(function(e){return e.source==='petty'&&!e.void;}).reduce(function(s,e){return s+e.amount;},0), __rem=num(__pt.float)-__spent;
   if(num(__pt.float)>0 && a>__rem && !confirm('This is more than the petty float left ('+nINR(Math.max(__rem,0))+'). Record it anyway?')) return;   /* U06-F08: warn, never block (same pattern as the GST-over-amount warning) */
@@ -1690,12 +2074,19 @@ function pettyOut(){
   var __m=ym(todayStr()), __mLock=isMonthLocked(todayStr());
   if(__mLock && !can('monthoverride')){ toast('Month '+__m+' is tax-locked — its tax feed was already generated. Owner override required.','err'); return; }
   var __doPetty=function(__ovRsn){
+    if(stBusy()) return;
     if(getStmt(todayStr()).closed){ toast('Today’s cash statement is locked. Owner must reopen it first.','err'); return; }   /* U06-F02: re-check after the override wait */
-    var led=getLedger();                                  // fresh read INSIDE the continuation (the override modal adds a human-scale wait)
-    led.push(normEntry({id:uid('e'),type:'expense',date:todayStr(),amount:a,category:val('pt_c'),mode:'Cash',description:'Petty: '+(val('pt_d')||'sundry'),source:'petty',sourceRef:uid('pty'),createdBy:role()}));
-    saveLedger(led); audit('petty.out',nINR(a)+' · '+val('pt_d'));
+    if(exAttemptRetry(__a,__ok,__lbl)) return;            // Fix 2: stored meanwhile = save only
+    var led=getLedger(), __id=__a.id;                     // fresh read INSIDE the continuation (the override modal adds a human-scale wait)
+    var __was=led.length; led=led.filter(function(x){ return x.id!==__id; }); var __corr=led.length<__was; __a.fix=false;   /* Fix 2: a corrected unsaved disbursement replaces its own row */
+    led.push(normEntry({id:__id,type:'expense',date:todayStr(),amount:a,category:val('pt_c'),mode:'Cash',description:'Petty: '+(val('pt_d')||'sundry'),source:'petty',sourceRef:uid('pty'),createdBy:role()}));
+    var __w=exWrite(function(){
+    saveLedger(led); audit(__corr?'ledger.edit':'petty.out',(__corr?__id+' · petty corrected before save · ':'')+nINR(a)+' · '+val('pt_d'));
     if(__ovRsn){ audit('locked-month-override','petty '+todayStr()+' · '+nINR(a)+' · '+__ovRsn); markFeedStale(__m); }   // P1-18
-    toast('Posted to ledger (Cash expense)','ok'); renderPetty();
+    });
+    exKeep(EX_PETTY_IDS,renderPetty);
+    if(!__w){ toast(ST_FAIL,'err'); return; }
+    exSaved(__ok, ST_FAIL, __a, __lbl);
   };
   if(!__mLock){ __doPetty(null); return; }
   lockedMonthOverrideModal(__m,'petty disbursement',__doPetty);
@@ -1715,17 +2106,32 @@ function renderVendors(){
       return '<tr><td class="name-cell" data-label="Vendor">'+esc(v.name)+'</td><td data-label="GSTIN"><input value="'+esc(v.gstin||'')+'" placeholder="—"'+(past?' disabled':'')+' style="width:150px;max-width:100%;padding:5px;border:1px solid var(--gray-300);border-radius:6px;font-size:12px;text-transform:uppercase" onchange="setVendGstin('+vi+',this.value)"></td><td class="num" data-label="Total spend">'+nINR(spend[v.name]||0)+'</td><td class="num" data-label="Entries">'+cnt+'</td><td class="num gm-del-cell" data-label="">'+(past?'':'<button data-action="remove-vendor" class="btn xs red" onclick="delVendor('+vi+')">Remove</button>')+'</td></tr>';
     }).join(''):'<tr><td colspan="5"><div class="empty">No vendors yet. They are also auto-added when you type a payee on an entry.</div></td></tr>')+
    '</tbody></table></div></div>';
+  exRelock();
 }
-function addVendor(){ if(isPast()){ toast('Historical view is read-only','err'); return; } var n=val('vn').trim(); if(!n)return; var vs=L(K.vend,[]); if(vs.find(function(v){return v.name.toLowerCase()===n.toLowerCase();})){toast('Already exists','warn');return;} var g=(val('vgst')||'').trim().toUpperCase(); if(g&&!gstinLooksOk(g)) toast('GSTIN looks unusual (expected 15 characters) — saved anyway','warn'); vs.push({name:n,gstin:g}); S(K.vend,vs); audit('vendor.add',n); renderVendors(); }
+function addVendor(){ if(stBusy()) return; if(isPast()){ toast('Historical view is read-only','err'); return; } var n=val('vn').trim(); if(!n)return; var g=(val('vgst')||'').trim().toUpperCase();
+  var __ok=function(){ if(g&&!gstinLooksOk(g)) toast('GSTIN looks unusual (expected 15 characters) — saved anyway','warn'); renderVendors(); }, __lbl='Vendor '+n;
+  var __a=exAttempt('vendor',exSigOf(['vn','vgst']),function(){ return L(K.vend,[]).some(function(v){ return v&&String(v.name).toLowerCase()===n.toLowerCase(); }); },'Earlier vendor also saved.',exClear(['vn','vgst']));
+  if(__a.ok && exAttemptRetry(__a,__ok,__lbl)) return;   /* Fix 2: this attempt is already stored = save only */
+  var vs=L(K.vend,[]); if(vs.find(function(v){return v.name.toLowerCase()===n.toLowerCase();})){toast('Already exists','warn');return;}
+  vs.push({name:n,gstin:g});
+  var __w=exWrite(function(){ S(K.vend,vs); audit('vendor.add',n); });
+  exKeep(['vn','vgst'],renderVendors);
+  if(!__w){ toast(ST_FAIL,'err'); return; }
+  exSaved(__ok, ST_FAIL, __a, __lbl); }
 /* P1-17: inline per-row GSTIN edit (index-addressed like delVendor — the table renders vs in storage order). */
 function setVendGstin(i,v){
+  if(stBusy()) return;
   if(isPast()){ toast('Historical view is read-only','err'); deferRender(renderVendors); return; }
   var vs=L(K.vend,[]); if(!(i>=0&&i<vs.length)) return;
   var g=String(v||'').trim().toUpperCase();
-  if(g&&!gstinLooksOk(g)) toast('GSTIN looks unusual (expected 15 characters) — saved anyway','warn');
-  vs[i].gstin=g; S(K.vend,vs); audit('vendor.gstin',(vs[i].name||'')+' → '+(g||'(cleared)')); deferRender(renderVendors);
+  var __w=exWrite(function(){ vs[i].gstin=g; S(K.vend,vs); audit('vendor.gstin',(vs[i].name||'')+' → '+(g||'(cleared)')); }); deferRender(renderVendors);
+  if(!__w){ toast(ST_FAIL_CHG,'err'); return; }
+  exSaved(function(){ if(g&&!gstinLooksOk(g)) toast('GSTIN looks unusual (expected 15 characters) — saved anyway','warn'); }, ST_FAIL_CHG, null, 'Vendor GSTIN');   /* "saved anyway" only after the real save */
 }
-function delVendor(i){ if(isPast()){ toast('Historical view is read-only','err'); return; } var vs=L(K.vend,[]); var nm; if(typeof i==='number'&&i>=0&&i<vs.length){ nm=vs[i].name; vs.splice(i,1); } else { nm=i; vs=vs.filter(function(v){return v.name!==i;}); } S(K.vend,vs); audit('vendor.remove',nm); renderVendors(); }
+function delVendor(i){ if(stBusy()) return; if(isPast()){ toast('Historical view is read-only','err'); return; } var vs=L(K.vend,[]); var nm; if(typeof i==='number'&&i>=0&&i<vs.length){ nm=vs[i].name; vs.splice(i,1); } else { nm=i; vs=vs.filter(function(v){return v.name!==i;}); }
+  var __w=exWrite(function(){ S(K.vend,vs); audit('vendor.remove',nm); }); renderVendors();
+  if(!__w){ toast(ST_FAIL_CHG,'err'); return; }
+  exSaved(null, ST_FAIL_CHG, null, 'Vendor '+nm+' removed'); }
 
 /* ═══════════════ BUDGETS ═══════════════ */
 function renderBudget(){
@@ -1746,8 +2152,12 @@ function renderBudget(){
        '<td data-label="Status">'+(!bg?'<span class="muted small">no budget</span>':pct>100?'<span class="bdg exp">over '+nINR(ac-bg)+'</span>':pct>=85?'<span class="bdg warn">near limit</span>':'<span class="bdg ok">ok</span>')+'</td></tr>';
     }).join('')+
    '</tbody></table></div></div>';
+  exRelock();
 }
-function setBudget(c,v){ if(isPast()){ toast('Historical view is read-only','err'); deferRender(renderBudget); return; } var m=ym(todayStr()),b=L(K.budg,{}); b[m]=b[m]||{}; b[m][c]=num(v); S(K.budg,b); audit('budget.set',m+' · '+c+' = '+nINR(num(v))); deferRender(renderBudget); }
+function setBudget(c,v){ if(stBusy()) return; if(isPast()){ toast('Historical view is read-only','err'); deferRender(renderBudget); return; } var m=ym(todayStr()),b=L(K.budg,{}); b[m]=b[m]||{}; b[m][c]=num(v);
+  var __w=exWrite(function(){ S(K.budg,b); audit('budget.set',m+' · '+c+' = '+nINR(num(v))); }); deferRender(renderBudget);
+  if(!__w){ toast(ST_FAIL_CHG,'err'); return; }
+  exSaved(null, ST_FAIL_CHG, null, 'Budget '+c); }
 /* ── P1-19: entry-time budget alert + copy-last-month budgets ─────────────── */
 /* Reuses renderBudget's math EXACTLY: bucket = date.slice(0,7), spend = Σ non-void
    EXPENSE rows of the category in that month, pct = Math.round(ac/bg*100).
@@ -1784,18 +2194,22 @@ function prevYM(m){ var y=+m.slice(0,4), mo=+m.slice(5,7)-1; if(mo<1){ y--; mo=1
    Write month = ym(todayStr()) mirroring setBudget; no role gate — same openness
    as per-cell setBudget (can() has no budget action); isPast() guard mirrors it too. */
 function copyBudgets(){
+  if(stBusy()) return;
   if(isPast()){ toast('Historical view is read-only','err'); return; }
   var m=ym(todayStr()), pm=prevYM(m), b=L(K.budg,{}), src=b[pm]||{}, bm=b[m]||{};
+  var __a=exAttempt('budcopy',function(){ return pm+'>'+m; },function(a){ var bb=L(K.budg,{})[m]||{}; return !!a.heads&&a.heads.every(function(c){ return num(bb[c])>0; }); },null,null);
+  if(__a.ok && exAttemptRetry(__a,__a.ok,__a.label)) return;   /* Fix 2: this copy is already stored = save only (same message) */
   if(!src||typeof src!=='object'||Array.isArray(src)) src={};
   if(!bm ||typeof bm !=='object'||Array.isArray(bm))  bm={};   // corrupt month value must not silently no-op the merge
   if(!EXP_CATS.some(function(c){ return num(src[c])>0; })){ toast('No budgets found for '+pm,'warn'); return; }
   var heads=EXP_CATS.filter(function(c){ return num(src[c])>0 && !(num(bm[c])>0); });
   if(!heads.length){ toast('Every head already has a budget for '+m,'ok'); return; }
   if(!confirm('Copy '+heads.length+' budget head'+(heads.length>1?'s':'')+' from '+pm+' into '+m+'? Heads that already have a value are left unchanged.')) return;
-  b[m]=bm; heads.forEach(function(c){ bm[c]=num(src[c]); });
-  S(K.budg,b); audit('budget.copy',pm+' → '+m+' · '+heads.length+' head(s)');
-  toast('Copied '+heads.length+' budget head'+(heads.length>1?'s':'')+' from '+pm,'ok');
+  b[m]=bm; heads.forEach(function(c){ bm[c]=num(src[c]); }); __a.heads=heads;
+  var __w=exWrite(function(){ S(K.budg,b); audit('budget.copy',pm+' → '+m+' · '+heads.length+' head(s)'); });
   renderBudget();
+  if(!__w){ toast(ST_FAIL,'err'); return; }
+  exSaved(function(){ toast('Copied '+heads.length+' budget head'+(heads.length>1?'s':'')+' from '+pm,'ok'); }, ST_FAIL, __a, 'Budget copy '+pm+' → '+m);
 }
 
 /* ═══════════════ CROSS-MODULE FEED ═══════════════ */
@@ -1846,6 +2260,7 @@ function renderSync(items0){
    block('payroll','Payroll Suite → Expense','Monthly gross per firm becomes a salary expense.')+
    block('stock','Daily Stock Register → Expense','GRN (goods received) value becomes an inventory cost.')+
    block('qms','Queue Management → Income','Confirmed walk-in sales become retail income.');
+  exRelock();
 }
 /* U06-F05: plan a sync post WITHOUT writing. Items on a closed day are held (never written); items in a
    tax-locked month are listed so the preview can name them. Pure read. */
@@ -1863,6 +2278,7 @@ function syncPlan(items){
   return plan;
 }
 function postSrc(src){
+  if(stBusy()) return;
   if(isPast()){ toast('Historical view is read-only — switch to today to post','err'); return; }
   if(window.__syncBusy) return;
   var items=feedItems().filter(function(i){return !i.posted&&(src==='all'||i.src===src);});
@@ -1889,15 +2305,21 @@ async function syncCommit(src){
     plan.post.forEach(function(i){
       led.push(normEntry({id:uid('e'),type:i.type,date:i.date,amount:i.amount,category:i.category,mode:i.mode,description:i.desc,source:i.src,sourceRef:i.ref,createdBy:'sync:'+role()}));
     });
-    saveLedger(led);
     var n=plan.post.length;
+    var __w=exWrite(function(){
+    saveLedger(led);
     audit('sync.post',n+' item(s) from '+src+(plan.held.length?(' · '+plan.held.length+' held (closed day)'):''));
     plan.lockedMonths.forEach(function(m){ markFeedStale(m); });
+    if(plan.lockedMonths.length) audit('feed.stale','sync posted into tax-locked month(s): '+plan.lockedMonths.join(', '));
+    });
     var held=plan.held.length?(' · '+plan.held.length+' held (closed day)'):'';
-    if(plan.lockedMonths.length){ audit('feed.stale','sync posted into tax-locked month(s): '+plan.lockedMonths.join(', ')); toast(n+' posted · tax feed for '+plan.lockedMonths.join(', ')+' is now stale — regenerate from Month & Tax'+held,'warn'); }
-    else{ toast(n+' entr'+(n>1?'ies':'y')+' posted to ledger'+held,'ok'); }
     render();
-    return true;
+    if(!__w){ toast(ST_FAIL,'err'); if(ok){ ok.disabled=false; ok.textContent='Confirm'; } return false; }   /* Confirm runs the post again: rows already in the ledger are skipped (de-duplicated by source reference) */
+    /* Fix 2: the posted count is shown, and the review closes, only after the real save */
+    return exModalSaved(function(){
+    if(plan.lockedMonths.length){ toast(n+' posted · tax feed for '+plan.lockedMonths.join(', ')+' is now stale — regenerate from Month & Tax'+held,'warn'); }
+    else{ toast(n+' entr'+(n>1?'ies':'y')+' posted to ledger'+held,'ok'); }
+    }, ST_FAIL, 'Cross-module post ('+n+')');
   } finally { window.__syncBusy=false; }
 }
 
@@ -1962,6 +2384,7 @@ function renderClose(){
       if(!changed) return '';
       return '<div class="banner warn" style="margin-top:8px">⚠ <div><b>Ledger changed after the tax feed was generated</b> — regenerate the feed for '+CM+' before sharing with your CA.'+(saved.stale===true&&saved.staleAt?' <span class="small muted">(last change '+esc(String(saved.staleAt).slice(0,16).replace('T',' '))+')</span>':'')+'</div></div>'; })()+
   '</div>';
+  exRelock();
 }
 /* U06-F07: income amounts are cash collected, i.e. GST-INCLUSIVE by default (same basis as prefillGst on purchases).
    gm_settings.gstIncomeBasis = 'inclusive' (default) | 'exclusive'. */
@@ -1971,31 +2394,42 @@ function gstOnIncome(amount,rate,basis){
   return basis==='exclusive'?a*r/100:a*r/(100+r);
 }
 function saveGstBasis(v){
+  if(stBusy()) return;
   if(isPast()){ toast('Historical view is read-only','err'); deferRender(renderClose); return; }
   if(!can('monthoverride')){ toast('Owner only','err'); deferRender(renderClose); return; }
-  var s=L(K.set,{}); s.gstIncomeBasis=(v==='exclusive')?'exclusive':'inclusive'; S(K.set,s);
-  audit('gst.basis','income GST basis = '+s.gstIncomeBasis); deferRender(renderClose);
+  var s=L(K.set,{}); s.gstIncomeBasis=(v==='exclusive')?'exclusive':'inclusive';
+  var __w=exWrite(function(){ S(K.set,s);
+  audit('gst.basis','income GST basis = '+s.gstIncomeBasis); }); deferRender(renderClose);
+  if(!__w){ toast(ST_FAIL_CHG,'err'); return; }
+  exSaved(null, ST_FAIL_CHG, null, 'GST setting');
 }
-function saveGst(v){ if(isPast()){ toast('Historical view is read-only','err'); deferRender(renderClose); return; } if(!can('monthoverride')){ toast('Owner only','err'); deferRender(renderClose); return; } var s=L(K.set,{}); s.gstRate=Math.max(0,num(v)); S(K.set,s); }
+function saveGst(v){ if(stBusy()) return; if(isPast()){ toast('Historical view is read-only','err'); deferRender(renderClose); return; } if(!can('monthoverride')){ toast('Owner only','err'); deferRender(renderClose); return; } var s=L(K.set,{}); s.gstRate=Math.max(0,num(v));
+  if(!exWrite(function(){ S(K.set,s); })){ toast(ST_FAIL_CHG,'err'); return; }
+  exSaved(null, ST_FAIL_CHG, null, 'GST setting'); }
 /* P1-17: per-category rate save. Index-addressed via data-i into window.__gstCats so
    quote-bearing category strings never enter inline-handler source. Empty input = clear
    (fall back to default); explicit 0 = a real 0% rate. */
 function saveGstCat(el){
+  if(stBusy()) return;
   if(isPast()){ toast('Historical view is read-only','err'); deferRender(renderClose); return; }
   if(!can('monthoverride')){ toast('Owner only','err'); deferRender(renderClose); return; }
   var cats=window.__gstCats||[], c=cats[parseInt(el.getAttribute('data-i'),10)]; if(c==null) return;
   var rates=L(K.gstRates,{}); if(!rates||typeof rates!=='object'||Array.isArray(rates)) rates={};
   var raw=String(el.value).trim();
   if(raw===''){ delete rates[c]; } else { var r=num(raw); if(r<0) r=0; rates[c]=r; }
-  S(K.gstRates,rates); audit('gst.rate',c+' = '+(raw===''?'(default)':rates[c]+'%')); deferRender(renderClose);
+  var __w=exWrite(function(){ S(K.gstRates,rates); audit('gst.rate',c+' = '+(raw===''?'(default)':rates[c]+'%')); }); deferRender(renderClose);
+  if(!__w){ toast(ST_FAIL_CHG,'err'); return; }
+  exSaved(null, ST_FAIL_CHG, null, 'GST rate '+c);
 }
 async function genTaxFeed(){
+  if(stBusy()) return;
   if(isPast()){ toast('Historical view is read-only — month-lock is available only for today','err'); return; }
   if(!can('monthlock')){ toast('Owner only','err'); return; }
   /* A feed locks the month (P1-18): a FUTURE month must never be lockable — there is no in-app unlock.
      Also rejects an empty/cleared month picker (would write a junk feed[''] key). */
   if(!CM || !/^\d{4}-\d{2}$/.test(CM) || CM>ym(todayStr())){ toast('Pick the current or a past month — a future month cannot be locked','err'); return; }
   if(!await stReauth('Lock '+CM+' and generate its tax feed')) return;
+  if(stBusy()) return;   /* Fix 2: a save may have started during the PIN wait */
   if(!can('monthlock')){ toast('Owner only','err'); return; }
   var led=getLedger().filter(function(e){return !e.void&&e.date.slice(0,7)===CM;});
   var inc=led.filter(function(e){return e.type==='income';}).reduce(function(s,e){return s+e.amount;},0);
@@ -2016,11 +2450,16 @@ async function genTaxFeed(){
   feed[CM]={month:CM,income:inc,expense:exp,net:inc-exp,gstRate:gst,gstEstimate:gstEst,byCategory:byCat,
             gstRates:rates,gstEstimateByCat:gstByCat,gstPaidOnPurchases:gstPaid,incomeGstBasis:basis,   /* P1-17 additive */
             generatedAt:new Date().toISOString(),by:role()};
+  var __cm=CM;
+  var __w=exWrite(function(){
   S(K.tax,feed);
   // mark days of month locked
   var st=L(K.stmt,{}); Object.keys(st).forEach(function(dk){ if(dk.slice(0,7)===CM){ st[dk].monthLocked=true; } }); S(K.stmt,st);
   audit('month.lock',CM+' tax feed generated; income '+nINR(inc)+' expense '+nINR(exp));
-  toast('Tax feed generated & month locked','ok'); renderClose();
+  });
+  renderClose();
+  if(!__w){ toast(ST_FAIL_CHG,'err'); return; }
+  exSaved(function(){ toast('Tax feed generated & month locked','ok'); }, ST_FAIL_CHG, null, 'Tax lock '+__cm);
 }
 function exportMonthCSV(){
   var rows=[['Date','Firm','Type','Category','Mode','Vendor','Description','Amount','Source','GSTAmt','GSTRate%']];
@@ -2048,6 +2487,7 @@ function renderAudit(){
      a.slice(0,300).map(function(x){return '<tr><td class="small">'+(x.at||'').slice(0,16).replace('T',' ')+'</td><td><span class="bdg src">'+esc(x.by)+'</span></td><td>'+esc(x.action)+'</td><td class="small">'+esc(x.detail)+'</td></tr>';}).join('')+
      '</tbody></table></div>':'<div class="empty">No audit events yet.</div>')+
   '</div>';
+  exRelock();
 }
 function exportAuditCSV(){ var rows=[['When','Role','Action','Detail']]; L(K.audit,[]).forEach(function(x){rows.push([x.at,x.by,x.action,x.detail]);}); dlCSV('expense_audit_'+todayStr()+'.csv',rows); }
 
@@ -2070,22 +2510,32 @@ function udKnownCustomers(){ var cm=L('saagar_customer_master_v1',null), out=[];
   if(cm&&cm.byMobile) Object.keys(cm.byMobile).forEach(function(m){ var e=cm.byMobile[m]; out.push({mobile:m,name:(e.names&&e.names[0])||''}); });
   return out; }
 function addReceivable(){
+  if(stBusy()) return;
   if(isPast()){ toast('Switch the view date to today to add','warn'); return; }
   var name=(val('ud_name')||'').trim(), mob=(val('ud_mob')||'').replace(/\D/g,''), amt=num(val('ud_amt')), due=val('ud_due')||'', note=(val('ud_note')||'').trim();
   if(!name){ toast('Customer name is required','warn'); return; }
   if(amt<=0){ toast('Enter a valid amount','warn'); return; }
   if(mob.length>0 && mob.length<10){ toast('Mobile number must be 10 digits — fix it or clear the box','warn'); return; }   /* U06-F13: a short number used to be dropped without a word */
   var m10=mob.length>=10?mob.slice(-10):'';
-  var u=getUdhaar();
-  u.receivables.push({ id:uid('ud'), custId:m10?('c_'+m10):'', name:name, mobile:m10, amount:amt, date:todayStr(), dueDate:due, note:note, settlements:[], createdBy:role() });
-  saveUdhaar(u); audit('udhaar.add', name+' '+nINR(amt)); toast('Credit recorded','ok');
-  ['ud_name','ud_mob','ud_amt','ud_note'].forEach(function(id){ var el=document.getElementById(id); if(el) el.value=''; });
-  renderUdhaar();
+  var __ok=function(){ toast('Credit recorded','ok');
+    ['ud_name','ud_mob','ud_amt','ud_note'].forEach(function(id){ var el=document.getElementById(id); if(el) el.value=''; });
+    renderUdhaar(); }, __lbl='Udhaar credit '+name+' '+nINR(amt);
+  var __a=exAttempt('udhaar',exSigOf(['ud_name','ud_mob','ud_amt','ud_due','ud_note']),function(a){ return getUdhaar().receivables.some(function(r){ return r.id===a.id && !r.void; }); },'Earlier Udhaar credit also saved.',exClear(['ud_name','ud_mob','ud_amt','ud_note']),[name,amt],addReceivable);
+  if(!__a) return;
+  if(exAttemptRetry(__a,__ok,__lbl)) return;   /* Fix 2: this credit is already stored = save only, no second credit */
+  var u=getUdhaar(), __id=__a.id;
+  var __was=u.receivables.length; u.receivables=u.receivables.filter(function(r){ return r.id!==__id; }); var __corr=u.receivables.length<__was; __a.fix=false;   /* Fix 2: a corrected unsaved credit replaces its own record */
+  u.receivables.push({ id:__id, custId:m10?('c_'+m10):'', name:name, mobile:m10, amount:amt, date:todayStr(), dueDate:due, note:note, settlements:[], createdBy:role() });
+  var __w=exWrite(function(){ saveUdhaar(u); audit(__corr?'udhaar.edit':'udhaar.add', (__corr?__id+' · corrected before save · ':'')+name+' '+nINR(amt)); });
+  exKeep(['ud_name','ud_mob','ud_amt','ud_due','ud_note'],renderUdhaar); udPill();
+  if(!__w){ toast(ST_FAIL,'err'); return; }
+  exSaved(__ok, ST_FAIL, __a, __lbl);
 }
 function payReceivable(id){
+  if(stBusy()) return;
   if(isPast()){ toast('Switch to today to record a payment','warn'); return; }
   var u=getUdhaar(), r=u.receivables.find(function(x){return x.id===id;}); if(!r) return;
-  var out=udOut(r);
+  var out=udOut(r), __sid=uid('ps');   /* Fix 2: one settlement id for this modal: a retry with a changed amount updates it, never adds a second */
   modal('Record payment — '+esc(r.name),
     '<div class="fgrid">'+
       fld('Outstanding','<input value="'+nINR(out)+'" disabled>')+
@@ -2094,18 +2544,29 @@ function payReceivable(id){
     '</div><p class="small muted">Recorded against this credit only. If you want the cash to appear in the day’s cash statement, also add it as Income in the Ledger tab.</p>',
     function(){ var a=num((document.getElementById('ud_pay_amt')||{}).value); if(a<=0){ toast('Enter an amount','warn'); return false; }
       if(a>out+0.5){ toast('More than outstanding — capped','warn'); a=out; }
+      u=getUdhaar(); r=u.receivables.find(function(x){return x.id===id;}); if(!r){ toast(ST_FAIL,'err'); return false; }   /* fresh read */
       r.settlements=r.settlements||[];
-      r.settlements.push({amount:a,date:todayStr(),mode:(document.getElementById('ud_pay_mode')||{}).value||'Cash',by:role()});
-      saveUdhaar(u); audit('udhaar.pay', r.name+' '+nINR(a)); toast('Payment recorded','ok'); renderUdhaar(); });
+      var __mode=(document.getElementById('ud_pay_mode')||{}).value||'Cash', __st=r.settlements.find(function(x){ return x&&x.ref===__sid; });
+      if(__st){ __st.amount=a; __st.mode=__mode; }
+      else r.settlements.push({amount:a,date:todayStr(),mode:__mode,by:role(),ref:__sid});
+      var __w=exWrite(function(){ saveUdhaar(u); audit('udhaar.pay', r.name+' '+nINR(a)); });
+      renderUdhaar(); udPill();
+      if(!__w){ toast(ST_FAIL,'err'); return false; }
+      return exModalSaved(function(){ toast('Payment recorded','ok'); }, ST_FAIL, 'Udhaar payment '+r.name+' '+nINR(a)); });
 }
 function voidReceivable(id){
+  if(stBusy()) return;
   if(isPast()){ toast('Switch to today','warn'); return; }
   var u=getUdhaar(), r=u.receivables.find(function(x){return x.id===id;}); if(!r) return;
   modal('Remove / write off — '+esc(r.name),
     '<p>Outstanding <b>'+nINR(udOut(r))+'</b>. This hides the entry from the outstanding list (kept for audit).</p>'+
     '<div class="fgrid">'+fld('Reason','<input id="ud_void_rsn" placeholder="e.g. written off, entered in error">')+'</div>',
-    function(){ r.void=true; r.voidReason=(document.getElementById('ud_void_rsn')||{}).value||''; r.voidAt=todayStr();
-      saveUdhaar(u); audit('udhaar.void', r.name+' — '+(r.voidReason||'')); toast('Removed from outstanding','ok'); renderUdhaar(); });
+    function(){ u=getUdhaar(); r=u.receivables.find(function(x){return x.id===id;}); if(!r){ toast(ST_FAIL_CHG,'err'); return false; }   /* fresh read */
+      r.void=true; r.voidReason=(document.getElementById('ud_void_rsn')||{}).value||''; r.voidAt=todayStr();
+      var __w=exWrite(function(){ saveUdhaar(u); audit('udhaar.void', r.name+' — '+(r.voidReason||'')); });
+      renderUdhaar(); udPill();
+      if(!__w){ toast(ST_FAIL_CHG,'err'); return false; }
+      return exModalSaved(function(){ toast('Removed from outstanding','ok'); }, ST_FAIL_CHG, 'Write-off of '+r.name); });
 }
 function remindReceivable(id){
   var u=getUdhaar(), r=u.receivables.find(function(x){return x.id===id;}); if(!r) return;
@@ -2157,15 +2618,25 @@ function renderUdhaar(){
         '</tr>'; }).join('')+'</tbody></table></div></div>'
     : '<div class="card"><div class="empty">No outstanding credit. Everyone has paid up. 🎉</div></div>';
   document.getElementById('udhaarC').innerHTML = form+summary+list;
+  exRelock();
 }
 
 function modal(title,bodyHtml,onOk){
+  __exModalRetry=null; __exModalRun=false; __exModalGen++;   /* Fix 2: a new modal never inherits a stuck Confirm */
   var r=document.getElementById('modalRoot');
   r.innerHTML='<div class="mbk" id="mbk"><div class="modal"><div class="modal-h"><h3>'+esc(title)+'</h3><button data-action="close-generated-modal" class="btn xs" onclick="closeModal()">✕</button></div><div class="modal-b">'+bodyHtml+'<div class="row" style="margin-top:16px;justify-content:flex-end"><button data-action="cancel-generated-modal" class="btn" onclick="closeModal()">Cancel</button><button data-action="confirm-generated-modal" class="btn p" id="mok">Confirm</button></div></div></div></div>';
-  document.getElementById('mok').onclick=async function(){ if((await Promise.resolve(onOk()))!==false) closeModal(); };
-  document.getElementById('mbk').addEventListener('click',function(e){ if(e.target.id==='mbk') closeModal(); });
+  /* Fix 2: busy gate; one run at a time (double tap). After a failed save: same field values = only ask for the save again;
+     changed values = run the action again (it updates the same record). A Confirm of a modal that was closed meanwhile closes nothing. */
+  document.getElementById('mok').onclick=async function(){
+    if(stBusy()||__exModalRun) return;
+    if(__exModalRetry){ if(__exModalRetry.sig===exModalSig()){ __exModalRetry(); return; } __exModalRetry=null; }
+    var __g=__exModalGen, __r; __exModalRun=true;
+    try{ __r=await Promise.resolve(onOk()); } finally{ if(__g===__exModalGen) __exModalRun=false; }
+    if(__r!==false && __g===__exModalGen) closeModal(); };
+  document.getElementById('mbk').addEventListener('click',function(e){ if(e.target.id==='mbk' && !(ST_BUSY>0)) closeModal(); });
+  exRelock();
 }
-function closeModal(){ document.getElementById('modalRoot').innerHTML=''; }
+function closeModal(){ __exModalRetry=null; __exModalRun=false; __exModalGen++; document.getElementById('modalRoot').innerHTML=''; }
 
 /* ═══════════════ INIT ═══════════════ */
 migrateOnce();
@@ -2186,9 +2657,9 @@ render();
 var __stLast=0, __stTimer=null;
 function __stRender(){ __stLast=Date.now(); try{ render(); } finally { __stLast=Date.now(); } }
 window.addEventListener('storage',function(){
-  if(window.__syncBusy) return;
+  if(window.__syncBusy||(typeof exQuiet==='function'&&exQuiet())) return;   /* Fix 2: no redraw while a write runs or a save waits (the form reset waits for the real save) */
   if(Date.now()-__stLast>250){ __stRender(); return; }   /* first event of a burst renders at once, as before */
-  if(!__stTimer) __stTimer=setTimeout(function(){ __stTimer=null; if(!window.__syncBusy) __stRender(); },260);   /* the rest of the burst collapse into one trailing render */
+  if(!__stTimer) __stTimer=setTimeout(function(){ __stTimer=null; if(!window.__syncBusy&&!(typeof exQuiet==='function'&&exQuiet())) __stRender(); },260);   /* the rest of the burst collapse into one trailing render */
 });
 // VIEW-DATE RAIL: the shell broadcasts the day the user wants to view.
 // Re-point the date-bound pickers (SD = cash statement, CM = month close) to
@@ -2197,6 +2668,8 @@ window.addEventListener('storage',function(){
 window.addEventListener('st-date',function(e){
   var nd=(e&&e.detail);
   if(validDate(nd)){ window.__stAsOf=nd; }      // mirror into the rail var the module reads
+  if(ST_BUSY>0){ __exDateWait=true; return; }   // Fix 2: a save is waiting; stAfterUnlock applies the new date after it answers
+  __exGen++;
   SD=asOf(); CM=ym(asOf());
   render();
 });

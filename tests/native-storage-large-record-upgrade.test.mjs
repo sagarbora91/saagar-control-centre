@@ -334,7 +334,7 @@ test('a stalled oversized chunk reports STORE_TIMEOUT at native-read', async () 
 test('authoritative native hydration has a bounded adaptive deadline and decrypt concurrency', () => {
   assert.match(core, /NATIVE_READ_MIN_TIMEOUT_MS = 120000/);
   assert.match(core, /NATIVE_READ_MAX_TIMEOUT_MS = 300000/);
-  assert.match(core, /NATIVE_READ_STALL_TIMEOUT_MS = 15000/);
+  assert.match(core, /NATIVE_READ_STALL_TIMEOUT_MS = 45000/);
   assert.match(core, /DECRYPT_BATCH_SIZE = 8/);
   assert.match(core, /MAX_INLINE_NATIVE_RECORD_CHARS = 512 \* 1024/);
   assert.match(core, /Promise\.all\(batch\.map/);

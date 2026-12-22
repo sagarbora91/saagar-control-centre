@@ -159,9 +159,15 @@
     var NATIVE_READ_MIN_TIMEOUT_MS = 120000;
     var NATIVE_READ_MAX_TIMEOUT_MS = 300000;
     var NATIVE_READ_ROW_BUDGET_MS = 25;
-    var NATIVE_READ_STALL_TIMEOUT_MS = 15000;
+    var NATIVE_READ_STALL_TIMEOUT_MS = 45000;   /* Fix 1: was 15000; a busy main thread at start must not look like a stalled read */
+    var BOOT_HARD_TIMEOUT_MS = 30000;   /* Fix 1: native-authoritative start waits this long (from boot()) for plugin.status before STORE_TIMEOUT; BOOT_TIMEOUT_MS only shows the notice */
+    var _bootStartedAt = 0, _statusPending = false, _patienceNotice = null;
     try {
       if (typeof window !== 'undefined' && window.__BOOT_TIMEOUT_MS) BOOT_TIMEOUT_MS = Number(window.__BOOT_TIMEOUT_MS);
+      if (typeof window !== 'undefined' && window.__BOOT_HARD_TIMEOUT_MS) {
+        var bootHardOverride = Number(window.__BOOT_HARD_TIMEOUT_MS);
+        if (Number.isFinite(bootHardOverride) && bootHardOverride > 0) BOOT_HARD_TIMEOUT_MS = bootHardOverride;
+      } else if (typeof window !== 'undefined' && window.__BOOT_TIMEOUT_MS) BOOT_HARD_TIMEOUT_MS = BOOT_TIMEOUT_MS;   /* test hook only: a shortened soft limit alone keeps the old block-at-soft-limit behaviour */
       if (typeof window !== 'undefined' && window.__NATIVE_READ_TIMEOUT_MS) {
         var nativeReadOverride = Number(window.__NATIVE_READ_TIMEOUT_MS);
         if (Number.isFinite(nativeReadOverride) && nativeReadOverride > 0) {
@@ -968,7 +974,7 @@
       var code = recoveryCode(reason, 'STORE_UNAVAILABLE');
       _storageBlocked = true; _authorityPending = true; _nativeBooting = false; _lastError = 'native-store-blocked:' + code;
       _recovery.state = 'blocked'; _recovery.code = code; _recovery.stage = stage || _recovery.stage || 'native-status'; _recovery.canRetry = true;
-      clearTimeout(_bootTimer); log('BLOCKED: native authoritative store unavailable - refusing stale legacy fallback (' + code + ')');
+      hidePatienceNotice(); clearTimeout(_bootTimer); log('BLOCKED: native authoritative store unavailable - refusing stale legacy fallback (' + code + ')');
       function renderBlocked() {
         try {
           if (!document.body || document.getElementById('saagar-storage-blocked')) return;
@@ -992,10 +998,32 @@
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', renderBlocked);
       else renderBlocked();
     }
-    function setReady() { if (_ready) return; _ready = true; clearTimeout(_bootTimer); var cbs = _whenReadyCbs.slice(); _whenReadyCbs.length = 0; cbs.forEach(function (cb) { try { cb(); } catch (e) {} }); }
+    function hidePatienceNotice() { try { if (_patienceNotice && _patienceNotice.parentNode) _patienceNotice.parentNode.removeChild(_patienceNotice); } catch (e) {} _patienceNotice = null; }
+    function showPatienceNotice() {
+      /* Fix 1: small non-blocking notice; built with DOM calls only; safe before document.body exists */
+      function add() {
+        try {
+          if (_patienceNotice || _ready || _storageBlocked || !document.body) return;
+          var note = document.createElement('div'); note.id = 'saagar-storage-waiting'; note.setAttribute('role', 'status');
+          note.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483646;background:#10294d;color:#fff;border:1px solid #d4af37;border-radius:10px;padding:10px 16px;font:600 14px/1.4 system-ui;pointer-events:none';
+          note.textContent = 'Opening secure storage, please wait';
+          document.body.appendChild(note); _patienceNotice = note;
+        } catch (e) {}
+      }
+      try {
+        if (_patienceNotice) return;
+        if (document.body) add(); else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+      } catch (e) {}
+    }
+    function setReady() { if (_ready) return; _ready = true; hidePatienceNotice(); clearTimeout(_bootTimer); var cbs = _whenReadyCbs.slice(); _whenReadyCbs.length = 0; cbs.forEach(function (cb) { try { cb(); } catch (e) {} }); }
     function bootTimeoutFallback() {
       if (_ready) return;
-      if (_nativeBooting && _authorityPending) { blockNativeStore('STORE_TIMEOUT', _recovery.stage || 'native-status'); return; }
+      if (_nativeBooting && _authorityPending) {
+        /* Fix 1: the soft limit only shows a notice while plugin.status is still unanswered; block at the hard limit (or in any later stage) as before */
+        var waitedMs = perfNow() - _bootStartedAt;   /* monotonic: a clock set back must not delay the block */
+        if (_statusPending && waitedMs < BOOT_HARD_TIMEOUT_MS) { showPatienceNotice(); armBootTimer(BOOT_HARD_TIMEOUT_MS - waitedMs); return; }
+        blockNativeStore('STORE_TIMEOUT', _recovery.stage || 'native-status'); return;
+      }
       if (_nativeBooting) {
         _nativeBooting = false; _activeBootAttempt = ++_bootAttempt;
         log('native SQLite probe timed out - legacy persistence remains authoritative'); bootLegacy(null); return;
@@ -1077,13 +1105,14 @@
     }
     function boot() {
       var attempt = ++_bootAttempt; _activeBootAttempt = attempt;
-      armBootTimer(BOOT_TIMEOUT_MS);
+      armBootTimer(BOOT_TIMEOUT_MS); _bootStartedAt = perfNow(); _statusPending = false;
       var plugin = nativeStorePlugin(), wasNative = nativeMarkerSet();
       _recovery.attempt = attempt; _recovery.nativeMarker = wasNative; _recovery.pluginPresent = !!plugin; _recovery.stage = 'native-status';
       if (!plugin) { if (wasNative) blockNativeStore('PLUGIN_MISSING', 'native-status'); else bootLegacy(null); return; }
-      _nativeBooting = true;
+      _nativeBooting = true; _statusPending = true;
       Promise.resolve().then(function () { return plugin.status({}); }).then(function (status) {
         if (attempt !== _activeBootAttempt || _storageBlocked) return false;
+        _statusPending = false;
         _nativeStatusSafe = safeNativeStatus(status);
         _recovery.schemaVersion = _nativeStatusSafe.schemaVersion;
         _recovery.storage = _nativeStatusSafe.storage;
@@ -1124,6 +1153,7 @@
         return bootLegacy(plugin);
       }, function (e) {
         if (attempt !== _activeBootAttempt || _storageBlocked) return false;
+        _statusPending = false;
         if (wasNative) { blockNativeStore(recoveryCode(e, 'STORE_UNAVAILABLE'), 'native-status'); return false; }
         _nativeBooting = false; log('native store unavailable before first migration - legacy persistence active'); return bootLegacy(null);
       });

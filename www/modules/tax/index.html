@@ -320,7 +320,101 @@ function pruneOrphanCustomStubs(){
   return n;
 }
 function saveState(){
-  try { localStorage.setItem('taxcal_v2', JSON.stringify(STATE)); } catch(e){}
+  try { localStorage.setItem('taxcal_v2', JSON.stringify(STATE)); return true; } catch(e){ return false; }   /* Fix 2: report the result (the error was swallowed); false = the write itself failed */
+}
+
+/* DURABILITY (Fix 2): a "Saved" message waits for the real save. Identical text in every module page.
+   The page updates its lists and memory at once; only the success message, the form reset and the modal close wait for stSaved().
+   While a save waits (ST_BUSY > 0):
+   - every WRITE ENTRY FUNCTION of the page must start with "if (stBusy()) return;" (shows "Please wait, saving…", does nothing else);
+   - stLock() also disables every button, select, textarea and input (except hidden ones and the Home button) as a visual hint, and stRelock()
+     (call it at the end of each redraw) disables controls drawn during the wait;
+   - unlock re-enables ONLY the controls stLock disabled; after the success/failure step stSaved() calls the page's optional stAfterUnlock() so the page recomputes its own enable rules and applies deferred events. */
+var ST_MS = 10000, ST_BUSY = 0, ST_HELD = [];
+var ST_FAIL = 'Not saved yet. Keep the app open and try again.', ST_FAIL_CHG = 'Change not saved yet. Keep the app open.', ST_WAIT = 'Please wait, saving…';
+try { if (window.__ST_FLUSH_TIMEOUT_MS) ST_MS = Number(window.__ST_FLUSH_TIMEOUT_MS) || ST_MS; } catch (e) {}   /* test hook: it can only lengthen or shorten the wait */
+function stStore() { try { var p = window.parent && window.parent !== window ? window.parent.SaagarStore : null; return p || null; } catch (e) { return null; } }
+function stWill() {   /* true only when flush() really writes to a file or native store */
+  var p = stStore(); if (!p || typeof p.flush !== 'function') return false;
+  try { if (typeof p._status !== 'function') return true; var s = p._status(); return !!(s && s.hasFS === true); } catch (e) { return true; }
+}
+function stSay(m) { try { if (typeof showToast === 'function') showToast(m); else if (typeof toast === 'function') toast(m); } catch (e) {} }
+function stRun(fn) { try { if (fn) fn(); } catch (e) { try { console.warn('stRun: callback failed (' + (e && e.name) + ')'); } catch (e2) {} } }
+function stWrite(fn) { try { fn(); return true; } catch (e) { return false; } }   /* every write goes through here: false = the write itself failed */
+function stBusy() { if (ST_BUSY > 0) { stSay(ST_WAIT); return true; } return false; }
+function stLock(on) {
+  var i, list, el;
+  if (on) {
+    try { list = document.querySelectorAll('button, select, textarea, input'); } catch (e) { list = []; }
+    for (i = 0; i < list.length; i++) {
+      el = list[i];
+      if (el.disabled || el.id === 'st-v5-home-fab' || el.type === 'hidden') continue;
+      el.disabled = true; ST_HELD.push(el);
+    }
+  } else {
+    while (ST_HELD.length) ST_HELD.pop().disabled = false;
+  }
+}
+function stRelock() { if (ST_BUSY > 0) stLock(true); }
+function stAttempt() {   /* resolves true only if flush() answered true; never rejects; waits at most ST_MS */
+  return new Promise(function (res) {
+    var done = false, t = setTimeout(function () { fin(false); }, ST_MS);
+    function fin(v) { if (done) return; done = true; clearTimeout(t); res(v === true); }
+    try { Promise.resolve(stStore().flush()).then(fin, function () { fin(false); }); } catch (e) { fin(false); }
+  });
+}
+/* stSaved(onOk, onFail, failMsg): call AFTER the write and after the page redrew its list.
+   onOk runs only after flush() answered true (no real store: now, in the same tick). Otherwise failMsg (default ST_FAIL) is shown and onFail runs. */
+function stSaved(onOk, onFail, failMsg) {
+  if (!stWill()) { stRun(onOk); return false; }
+  ST_BUSY++; if (ST_BUSY === 1) stLock(true);
+  stAttempt().then(function (ok) {
+    ST_BUSY--; if (ST_BUSY === 0) stLock(false);
+    if (ok) stRun(onOk); else { stSay(failMsg || ST_FAIL); stRun(onFail); }
+    if (ST_BUSY === 0 && typeof stAfterUnlock === 'function') stRun(stAfterUnlock);   /* after the success/failure step, so a deferred shell event wins over the form reset */
+  });
+  return true;
+}
+/* Fix 2 (Tax): Tax had no message area at all. The helper above shows its failure and "Please wait" texts through toast(),
+   so this small status line is created on first use. Tax still shows NO "Saved" message (owner decision pending). */
+function toast(m){
+  try {
+    var t = document.getElementById('tax-st-toast');
+    if(!t){
+      t = document.createElement('div'); t.id = 'tax-st-toast';
+      t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite');
+      t.style.cssText = 'position:fixed;left:50%;bottom:96px;transform:translateX(-50%);max-width:calc(100vw - 32px);background:#0D2340;color:#fff;padding:10px 16px;border-radius:10px;font-size:13px;line-height:1.35;text-align:center;white-space:normal;box-shadow:0 4px 14px rgba(0,0,0,.25);z-index:10000;display:none';
+      (document.body || document.documentElement).appendChild(t);
+    }
+    t.textContent = String(m); t.style.display = 'block';
+    clearTimeout(t._t); t._t = null;
+    /* round 2: a failure text stays until the user's next tap or key (taxToastHide); other texts hide after 4 s */
+    t._sticky = (m === ST_FAIL || m === ST_FAIL_CHG);
+    if(!t._sticky) t._t = setTimeout(function(){ t.style.display = 'none'; }, 4000);
+  } catch(e){}
+}
+function taxToastHide(){
+  try { var t = document.getElementById('tax-st-toast'); if(t && t._sticky){ t._sticky = false; t.style.display = 'none'; } } catch(e){}
+}
+try { ['mousedown', 'touchstart', 'keydown'].forEach(function(ev){ document.addEventListener(ev, taxToastHide, true); }); } catch(e){}
+/* Fix 2 (round 2): put the whole STATE back to a snapshot taken before a delete and write it back, so memory, storage and screen agree. */
+function taxRestoreState(snap){
+  try { STATE = JSON.parse(snap); } catch(e){ return; }
+  saveState();
+}
+/* Fix 2 (round 2): a file picked while a save waits is not dropped. It is kept here and attached after the wait ends
+   (stSaved calls stAfterUnlock after the success/failure step), with the usual checks. */
+var TAX_PENDING_ATTACH = [];
+function stAfterUnlock(){
+  var list = TAX_PENDING_ATTACH; TAX_PENDING_ATTACH = [];
+  for(var i = 0; i < list.length; i++) evAttachHere(list[i].itemId, list[i].input);
+}
+/* Fix 2 (Tax): what the user sees after a write. w === false: the write itself failed -> failure text now and onFail, no flush asked.
+   Otherwise onOk (form reset / capture close / evidence upload) waits for the real save. Functions call it as
+   "if(typeof taxAfterWrite==='function') ... else ok()" so the existing tests that run single functions in a sandbox keep working. */
+function taxAfterWrite(w, onOk, onFail, failMsg){
+  if(w === false){ stSay(failMsg || ST_FAIL); stRun(onFail); return false; }
+  return stSaved(onOk, onFail, failMsg);
 }
 
 function getActiveFirm(){
@@ -515,10 +609,12 @@ function populateFYSelector(){
   if(head) head.textContent = getFinancialYearLabel();
 }
 function switchFY(year){
+  if(typeof stBusy==='function' && stBusy()){ populateFYSelector(); return; }   // Fix 2: refused while a save waits; the picker shows the current FY again
   STATE.fyStartYear = Math.max(2026, parseInt(year, 10) || 2026);
-  saveState();
+  var w = saveState();
   populateFYSelector();
   rerender();
+  if(typeof taxAfterWrite==='function') taxAfterWrite(w, null, null, ST_FAIL_CHG);
 }
 
 function getFirmCompliance(firmId){
@@ -1431,10 +1527,12 @@ const QUARTERS = [
 let editingFirmId = null;
 
 function openFirmModal(){
+  if(typeof stBusy==='function' && stBusy()) return;
   renderFirmList();
   document.getElementById('firm-modal').style.display='flex';
 }
 function closeFirmModal(){
+  if(typeof stBusy==='function' && stBusy()) return;   // Fix 2: closing would wipe the form a waiting save refers to
   document.getElementById('firm-modal').style.display='none';
   resetFirmForm();
 }
@@ -1446,6 +1544,7 @@ function renderFirmList(){
   const el = document.getElementById('firm-list');
   if(!STATE.firms.length){
     el.innerHTML='<div class="firm-no-firms">No firms added yet. Add your first firm below.</div>';
+    stRelock();
     return;
   }
   el.innerHTML = STATE.firms.map(f=>`
@@ -1459,6 +1558,7 @@ function renderFirmList(){
       <button data-action="deletefirm" data-saagar-args="${taxArgs([f.id])}" data-action-key="definition-01" class="btn-firm-del">Delete</button>
     </div>
   `).join('');
+  stRelock();   // Fix 2: rows drawn while a save waits are locked too
 }
 
 function typeLabel(t){
@@ -1470,6 +1570,7 @@ function typeLabel(t){
 }
 
 function saveFirm(){
+  if(typeof stBusy==='function' && stBusy()) return;
   const name = document.getElementById('ff-name').value.trim();
   if(!name){ alert('Please enter a firm name.'); return; }
   const prevFirm = editingFirmId ? STATE.firms.find(f=>f && f.id===editingFirmId) : null;
@@ -1509,16 +1610,22 @@ function saveFirm(){
   } else {
     STATE.firms.push(firm);
   }
-  saveState();
+  var w = saveState();
   populateFirmSelector();
   if(!STATE.activeFirmId && STATE.firms.length===1){
-    switchFirm(firm.id);
+    if(switchFirm(firm.id, true) === false) w = false;   // true: this save's own wait covers it (one wait, one message)
   }
-  renderFirmList();
-  resetFirmForm();
+  renderFirmList();   // the list shows the firm at once; only the form reset waits for the real save
+  var ok = function(){ resetFirmForm(); };
+  var fail = function(){   // keep the typed values; a retry updates this same firm, never adds a second
+    editingFirmId = firm.id;
+    var tt = document.getElementById('ff-title'); if(tt) tt.textContent = '✏ Edit Firm';   // round 2: the title says what a retry does
+  };
+  if(typeof taxAfterWrite==='function') taxAfterWrite(w, ok, fail); else ok();
 }
 
 function editFirm(id){
+  if(typeof stBusy==='function' && stBusy()) return;
   const f = STATE.firms.find(x=>x.id===id);
   if(!f) return;
   editingFirmId = id;
@@ -1536,24 +1643,31 @@ function editFirm(id){
 }
 
 function deleteFirm(id){
+  if(typeof stBusy==='function' && stBusy()) return;
   if(!confirm('Delete this firm and all its compliance records? Obligations created only for this firm will also be removed.')) return;
+  var before = JSON.stringify(STATE);   // Fix 2 (round 2): on a failed save the firm comes back with its records
   STATE.firms = STATE.firms.filter(f=>f.id!==id);
   const scopedIds = (STATE.custom || []).filter(c=>c && c.firmId===id).map(c=>c.id);
   scopedIds.forEach(gid=>{ purgeCustomRecords(gid); });
   STATE.custom = (STATE.custom || []).filter(c=>!(c && c.firmId===id));
   STATE.archived = (STATE.archived || []).filter(k=>scopedIds.indexOf(k)<0);
   delete STATE.compliance[id];
-  try{ const api=evApi(); if(api && api.delByMatch) api.delByMatch(id+'|'); }catch(e){}   // purge this firm's evidence files
   if(STATE.activeFirmId===id){
     STATE.activeFirmId = STATE.firms[0]?.id || null;
   }
-  saveState();
+  var w = saveState();
   populateFirmSelector();
   renderFirmList();
   rerender();
+  /* Fix 2 (round 2): the evidence files are purged only after the delete's save answered true. On failure the firm, its
+     records and its files all stay (memory restored and written back, lists redrawn). */
+  var ok = function(){ try{ const api=evApi(); if(api && api.delByMatch) api.delByMatch(id+'|'); }catch(e){} };   // purge this firm's evidence files
+  var fail = function(){ taxRestoreState(before); populateFirmSelector(); renderFirmList(); rerender(); };
+  if(typeof taxAfterWrite==='function') taxAfterWrite(w, ok, fail, ST_FAIL_CHG); else ok();
 }
 
 function resetFirmForm(){
+  if(typeof stBusy==='function' && stBusy()) return;
   editingFirmId = null;
   document.getElementById('ff-title').textContent = '+ Add New Firm';
   ['ff-name','ff-pan','ff-gstin','ff-notes'].forEach(id=>document.getElementById(id).value='');
@@ -1648,6 +1762,7 @@ function toggleMasterControls(){
 function linesToArr(v){ return String(v||'').split('\n').map(s=>s.trim()).filter(Boolean); }
 
 function openMasterModal(){
+  if(typeof stBusy==='function' && stBusy()) return;
   buildMasterControls();
   resetMasterForm();
   renderMasterList();
@@ -1655,6 +1770,7 @@ function openMasterModal(){
   if(m) m.style.display = 'flex';
 }
 function closeMasterModal(){
+  if(typeof stBusy==='function' && stBusy()) return;   // Fix 2: closing would wipe the form a waiting save refers to
   const m = document.getElementById('master-modal');
   if(m) m.style.display = 'none';
   resetMasterForm();
@@ -1664,6 +1780,7 @@ function closeMasterModalBg(e){
 }
 
 function resetMasterForm(){
+  if(typeof stBusy==='function' && stBusy()) return;
   editingCustomId = null;
   const t = document.getElementById('mf-title');
   if(t) t.textContent = '+ Add Compliance Obligation';
@@ -1681,6 +1798,7 @@ function resetMasterForm(){
 }
 
 function saveCustomObligation(){
+  if(typeof stBusy==='function' && stBusy()) return;
   const name = (document.getElementById('mf-name')?.value || '').trim();
   if(!name){ alert('Please enter an obligation name.'); return; }
   const months = getCheckedMonths();
@@ -1716,13 +1834,19 @@ function saveCustomObligation(){
   } else {
     STATE.custom.push(obligation);
   }
-  saveState();
-  resetMasterForm();
+  var w = saveState();
   renderMasterList();
   rerender(); // refresh whichever view is current (calendar / dashboard)
+  var ok = function(){ resetMasterForm(); };   // Fix 2: the form clears only after the real save
+  var fail = function(){   // keep the typed values; a retry updates this same obligation
+    editingCustomId = obligation.id;
+    var tt = document.getElementById('mf-title'); if(tt) tt.textContent = '✏ Edit Obligation';   // round 2: the title says what a retry does
+  };
+  if(typeof taxAfterWrite==='function') taxAfterWrite(w, ok, fail); else ok();
 }
 
 function editCustomObligation(id){
+  if(typeof stBusy==='function' && stBusy()) return;
   const c = (STATE.custom || []).find(x=>x && x.id===id);
   if(!c) return;
   buildMasterControls();
@@ -1775,39 +1899,51 @@ function purgeCustomRecords(gid){
 }
 
 function deleteCustomObligation(id){
+  if(typeof stBusy==='function' && stBusy()) return;
   if(!confirm('Delete this custom obligation? It will be removed from the calendar, and any filing records already saved for it will be deleted.')) return;
+  var before = JSON.stringify(STATE);   // Fix 2 (round 2): on a failed save the obligation comes back with its records
   STATE.custom = (STATE.custom || []).filter(c=>c && c.id!==id);
   purgeCustomRecords(id);
   STATE.archived = (STATE.archived || []).filter(k=>k!==id);
-  try{ const api=evApi(); if(api && api.delByMatch) api.delByMatch('|'+id+'-'); }catch(e){}   // purge this obligation's evidence files (all firms/FYs/months)
-  saveState();
-  resetMasterForm();
+  var w = saveState();
   renderMasterList();
   rerender();
+  /* Fix 2: the form clears, and (round 2) the evidence files are purged, only after the real save. On failure the obligation,
+     its records and its files all stay. */
+  var ok = function(){
+    try{ const api=evApi(); if(api && api.delByMatch) api.delByMatch('|'+id+'-'); }catch(e){}   // purge this obligation's evidence files (all firms/FYs/months)
+    resetMasterForm();
+  };
+  var fail = function(){ taxRestoreState(before); renderMasterList(); rerender(); };
+  if(typeof taxAfterWrite==='function') taxAfterWrite(w, ok, fail, ST_FAIL_CHG); else ok();
 }
 
 /* Toggle an obligation KEY in STATE.archived (works for built-in + custom). */
 function toggleArchive(key){
+  if(typeof stBusy==='function' && stBusy()) return;
   if(!key) return;
   if(!Array.isArray(STATE.archived)) STATE.archived = [];
   const i = STATE.archived.indexOf(key);
   if(i>=0) STATE.archived.splice(i,1); else STATE.archived.push(key);
-  saveState();
+  var w = saveState();
   renderMasterList();
   rerender();
+  if(typeof taxAfterWrite==='function') taxAfterWrite(w, null, null, ST_FAIL_CHG);
 }
 
 /* Archive / restore a WHOLE category (it/gst/comp/lab): every obligation under it
    (built-in + custom) hides from the calendar & dashboard via getVisibleItems. */
 function toggleCatArchive(cat){
+  if(typeof stBusy==='function' && stBusy()) return;
   if(!cat) return;
   if(!Array.isArray(STATE.archivedCats)) STATE.archivedCats = [];
   const i = STATE.archivedCats.indexOf(cat);
   if(i>=0){ STATE.archivedCats.splice(i,1); }
   else { STATE.archivedCats.push(cat); if(catFilter===cat) catFilter='all'; }  // an archived cat can't stay the active filter
-  saveState();
+  var w = saveState();
   renderMasterList();
   rerender();
+  if(typeof taxAfterWrite==='function') taxAfterWrite(w, null, null, ST_FAIL_CHG);
 }
 
 /* Unique built-in obligation keys derived from the whole catalogue D. */
@@ -1890,6 +2026,7 @@ function renderMasterList(){
   });
 
   el.innerHTML = catHtml + customHtml + builtHtml;
+  stRelock();   // Fix 2: rows drawn while a save waits are locked too
 }
 
 function populateFirmSelector(){
@@ -1916,11 +2053,16 @@ function updateFirmBadge(){
   }
 }
 
-function switchFirm(id){
+/* byCaller: saveFirm already waits for this write (one wait, one message); it reads the result returned here. */
+function switchFirm(id, byCaller){
+  if(!byCaller && typeof stBusy==='function' && stBusy()){ populateFirmSelector(); return; }   // Fix 2: refused while a save waits; the picker shows the current firm again
   STATE.activeFirmId = id || null;
-  saveState();
+  var w = saveState();
   updateFirmBadge();
   rerender();
+  if(byCaller) return w;
+  if(typeof taxAfterWrite==='function') taxAfterWrite(w, null, null, ST_FAIL_CHG);
+  return w;
 }
 
 /* ══════════════════════════════════════════════════════
@@ -2054,6 +2196,7 @@ let curQ = 'Q1';
 let catFilter = 'all';
 
 function showView(v){
+  if(typeof stBusy==='function' && stBusy()) return;   // Fix 2: no view change while a save waits (it would close an open filing form)
   curView = v;
   document.getElementById('vt-calendar').classList.toggle('active', v==='calendar');
   document.getElementById('vt-dashboard').classList.toggle('active', v==='dashboard');
@@ -2254,14 +2397,17 @@ function closeActionCenter(){ const m=document.getElementById('ac-modal'); if(m)
 function closeActionCenterBg(e){ if(e.target===document.getElementById('ac-modal')) closeActionCenter(); }
 /* Tap an Action Center row → jump to that firm + month and scroll to the item's card. */
 function acOpen(firmId, month, itemId){
+  if(typeof stBusy==='function' && stBusy()) return;
   closeActionCenter();
+  var w = null;
   if(firmId && STATE.activeFirmId !== firmId){
-    switchFirm(firmId);        // saves + updates badge + rerenders
+    w = switchFirm(firmId, true);   // saves + updates badge + rerenders; true: the wait starts below, after the navigation
     populateFirmSelector();    // keep the firm dropdown in sync with the new active firm
   }
   showView('calendar');
   setMonth(month);
   if(itemId) setTimeout(()=>{ const el=document.getElementById('card-'+itemId); if(el) el.scrollIntoView({behavior:'smooth',block:'center'}); }, 350);
+  if(w !== null && typeof taxAfterWrite==='function') taxAfterWrite(w, null, null, ST_FAIL_CHG);
 }
 function renderActionCenter(){
   const host = document.getElementById('ac-body'); if(!host) return;
@@ -2289,6 +2435,7 @@ function renderActionCenter(){
   if(overdue.length) html += '<div class="ac-grp">Overdue ('+overdue.length+')</div>' + overdue.map(rowHtml).join('');
   if(soon.length)    html += '<div class="ac-grp">Due soon ('+soon.length+')</div>' + soon.map(rowHtml).join('');
   host.innerHTML = html;
+  stRelock();   // Fix 2: rows drawn while a save waits are locked too
 }
 
 /* ══════════════════════════════════════════════════════
@@ -2482,6 +2629,7 @@ function catLabel(c){
 }
 
 function setCatFilter(cat){
+  if(typeof stBusy==='function' && stBusy()) return;
   catFilter=cat;
   renderMonth(curMonth);
 }
@@ -2494,6 +2642,7 @@ function toggleNote(id){
 }
 
 function clickDone(id){
+  if(typeof stBusy==='function' && stBusy()) return;
   if(isPastAsOf()){ alert('🔒 Viewing a past date ('+window.__stAsOf+') — read-only. Completion can only be changed for today.'); return; }
   if(isItemNA(id)){ alert('This item is marked Not Applicable (NA) and is read-only. Remove NA first to change its status.'); return; }
   if(isItemDone(id)){
@@ -2504,8 +2653,9 @@ function clickDone(id){
     const stub = { done:false };                       // same shape materializeDueDates writes
     ['dueDate','name','buffer'].forEach(k=>{ if(old[k]!=null) stub[k] = old[k]; });
     fyCompliance[id] = stub;
-    saveState();
+    var w = saveState();
     renderMonth(curMonth);
+    if(typeof taxAfterWrite==='function') taxAfterWrite(w, null, null, ST_FAIL_CHG);
   } else {
     const cap=document.getElementById('dcap-'+id);
     if(cap) cap.classList.toggle('open');
@@ -2513,11 +2663,13 @@ function clickDone(id){
 }
 
 function cancelDone(id){
+  if(typeof stBusy==='function' && stBusy()) return;
   const cap=document.getElementById('dcap-'+id);
   if(cap) cap.classList.remove('open');
 }
 
 function toggleNA(id){
+  if(typeof stBusy==='function' && stBusy()) return;
   if(isPastAsOf()){ alert('🔒 Viewing a past date ('+window.__stAsOf+') — read-only. NA status can only be changed for today.'); return; }
   const f=getActiveFirm(); if(!f) return alert('Please select a firm first.');
   const fyCompliance = getFirmCompliance(f.id);
@@ -2531,8 +2683,9 @@ function toggleNA(id){
     rec.na = true;
     fyCompliance[id] = rec;
   }
-  saveState();
+  var w = saveState();
   renderMonth(curMonth);
+  if(typeof taxAfterWrite==='function') taxAfterWrite(w, null, null, ST_FAIL_CHG);
 }
 
 function todayStr(){
@@ -2548,11 +2701,13 @@ function formatDate(s){
    QUARTERLY DASHBOARD
 ══════════════════════════════════════════════════════ */
 function switchQ(key){
+  if(typeof stBusy==='function' && stBusy()) return;
   curQ=key;
   renderDashboard();
 }
 
 function setMonth(m){
+  if(typeof stBusy==='function' && stBusy()) return;   // Fix 2: a month change would close an open filing form while its save waits
   curMonth=m;
   renderMonth(m);
 }
@@ -2627,6 +2782,7 @@ function evApi(){ try{ if(window.parent && window.parent!==window && SaagarModul
 function evAdd(itemId, files){ const api=evApi(); if(!api||!files||!files.length) return Promise.resolve(0); return api.add(evKey(itemId), files); }
 function evView(fid){ const api=evApi(); if(api){ try{ api.open(+fid); }catch(e){} } }
 function evDelete(fid, itemId){
+  if(typeof stBusy==='function' && stBusy()) return;
   if(isPastAsOf()){ alert('🔒 Viewing a past date — read-only.'); return; }
   const api=evApi(); if(!api) return;
   if(!confirm('Remove this evidence file?')) return;
@@ -2634,6 +2790,7 @@ function evDelete(fid, itemId){
 }
 function evAttachHere(itemId, input){
   if(!input||!input.files||!input.files.length) return;
+  if(typeof stBusy==='function' && stBusy()){ TAX_PENDING_ATTACH.push({ itemId: itemId, input: input }); return; }   // Fix 2 (round 2): the picked file is kept and attached after the wait
   if(isPastAsOf()){ alert('🔒 Viewing a past date ('+window.__stAsOf+') — read-only.'); input.value=''; return; }
   if(!getActiveFirm()){ alert('Please select a firm before attaching evidence (files are stored per firm).'); input.value=''; return; }
   evAdd(itemId, input.files).then(()=>{ input.value=''; hydrateEvidence(itemId); }).catch(()=>{});
@@ -2650,6 +2807,7 @@ function hydrateEvidence(itemId){
       box.innerHTML = files.length
         ? files.map(f=>`<div class="ev-file"><span class="ev-fn" title="${escapeHtml(f.name)}">📄 ${escapeHtml(f.name)}</span><span class="ev-fsz">${evBytes(f.size)}</span><button data-action="evview" data-saagar-args="${taxArgs([f.id])}" data-action-key="definition-01" class="ev-view">View</button><button data-action="evdelete" data-saagar-args="${taxArgs([f.id,id])}" data-action-key="definition-01" class="ev-del">✕</button></div>`).join('')
         : '<div class="ev-empty">No files attached yet.</div>';
+      stRelock();   // Fix 2: file buttons drawn while a save waits are locked too
       const badge=document.getElementById('evcount-'+id);
       if(badge) badge.textContent = files.length ? ('📎 '+files.length) : '';
     }).catch(()=>{ box.innerHTML='<div class="ev-empty">Files unavailable.</div>'; });
@@ -2732,6 +2890,7 @@ function hydrateEvidenceCompleteness(scope){
         + `<div class="prog-seg" style="margin-top:8px">${escapeHtml(cap)}</div>`
         + `<div class="prog-seg" style="margin-top:4px">${secondary}</div>`
         + miss;
+      stRelock();   // Fix 2: "Open →" buttons drawn while a save waits are locked too
     } else {
       const cell = document.getElementById('ev-comp-month');
       if(!cell) return;
@@ -2741,6 +2900,7 @@ function hydrateEvidenceCompleteness(scope){
 }
 
 function confirmDone(id){
+  if(typeof stBusy==='function' && stBusy()) return;
   if(isPastAsOf()){ alert('🔒 Viewing a past date ('+window.__stAsOf+') — read-only. Cannot record a filing while browsing history.'); return; }
   const f=getActiveFirm();
   if(!f){ alert('Please select a firm first.'); return; }
@@ -2760,10 +2920,23 @@ function confirmDone(id){
   // Grab any attached evidence files BEFORE renderMonth wipes the capture row.
   const evInp = document.getElementById('evfiles-'+id);
   const evFiles = (evInp && evInp.files) ? Array.prototype.slice.call(evInp.files) : [];
-  fyCompliance[id]={ done:true, filedOn, notes, evidenceRef, reviewerNote, dueDate };
-  saveState();
-  renderMonth(curMonth);
-  if(evFiles.length) evAdd(id, evFiles).then(()=>hydrateEvidence(id)).catch(()=>{});
+  var had = Object.prototype.hasOwnProperty.call(fyCompliance, id), prev = fyCompliance[id];   // Fix 2 (round 2): the record before this filing
+  var mine = { done:true, filedOn, notes, evidenceRef, reviewerNote, dueDate };
+  fyCompliance[id] = mine;
+  var w = saveState();
+  /* Fix 2: the redraw closes the filing form and shows the card as "✓ Filed", so it waits for the real save. On failure the
+     old record comes back in memory and is written back (so no later redraw shows "✓ Filed"), the form stays open with every
+     typed value and the picked files, and Confirm again files it once. */
+  var ok = function(){
+    renderMonth(curMonth);
+    if(evFiles.length) evAdd(id, evFiles).then(()=>hydrateEvidence(id)).catch(()=>{});
+  };
+  var fail = function(){
+    if(fyCompliance[id] !== mine) return;
+    if(had) fyCompliance[id] = prev; else delete fyCompliance[id];
+    saveState();
+  };
+  if(typeof taxAfterWrite==='function') taxAfterWrite(w, ok, fail); else ok();
 }
 
 function renderMonth(month){
@@ -2817,6 +2990,7 @@ function renderMonth(month){
   hydrateEvidence();   // async-fill the attached-evidence lists + 📎 counts
   hydrateEvidenceCompleteness(month); // P1-32: async-fill this month's #ev-comp-month done-non-NA coverage chip
   window.scrollTo({top:0,behavior:'smooth'});
+  stRelock();   // Fix 2: cards drawn while a save waits are locked too
 }
 
 function renderDashboard(){
@@ -2852,6 +3026,7 @@ function renderDashboard(){
   const html = `<div class="dash-hd"><div class="dash-title">Compliance Operating System Dashboard</div><div class="dash-sub">${getFinancialYearLabel()} · ${f?`${escapeHtml(f.name)} · ${typeLabel(f.type)}`:'All Firms'} · Focused on control, accountability, and audit readiness</div>${f?`<button data-action="sendcapack" onclick="sendCaPack()" style="margin-top:10px;background:#166534;color:#fff;border:none;padding:7px 14px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--font-sans)">💬 Send CA pack (WhatsApp)</button>`:''}</div>${!f?`<div class="no-firm-banner">ℹ️ <b>No firm selected.</b> Dashboard is summarised for the full rule set. Select a firm to use entity-wise evidence and completion history.</div>`:''}<div class="dash-stats"><div class="ds-card total"><div class="ds-val">${cq.total}</div><div class="ds-lbl">Total Compliances</div></div><div class="ds-card done"><div class="ds-val">${cq.total ? cq.score+'%' : '—'}</div><div class="ds-lbl">Compliance Score</div></div><div class="ds-card pending"><div class="ds-val">${cq.pending}</div><div class="ds-lbl">Open Items</div></div><div class="ds-card overdue"><div class="ds-val">${cq.overdue}</div><div class="ds-lbl">Overdue Alerts</div></div></div>${renderStatutoryPayablePanel()}<div class="prog-wrap" id="ev-completeness"><div class="prog-top"><div class="prog-lbl">Evidence Pack Completeness</div><div class="prog-pct">…</div></div><div class="prog-bar-bg"><div class="prog-bar-fill" style="width:0%"></div></div><div class="prog-seg" style="margin-top:8px">Calculating…</div></div><div class="dash-grid-2"><div class="cos-panel"><div class="cos-panel-title">Monthly Performance</div><div class="focus-table"><div class="focus-row header"><div>Month</div><div>Score</div><div>Done</div><div>Overdue</div></div>${monthlyRows.map(row=>`<div class="focus-row"><div class="focus-name">${row.month}</div><div data-label="Score">${row.score}%</div><div data-label="Done">${row.done}/${row.total}</div><div data-label="Overdue">${row.overdue || '0'}</div></div>`).join('')}</div></div><div class="cos-panel"><div class="cos-panel-title">Control Summary</div><div class="ops-list"><div class="ops-row"><div><div class="ops-name">High-risk obligations</div><div class="ops-meta">GSTR-3B, TDS, EPF, advance tax and similar critical items</div></div><div class="ops-val">${cq.highRisk}</div></div><div class="ops-row"><div><div class="ops-name">Cash flow exposure</div><div class="ops-meta">High / Medium / Low tax outflow planning buckets</div></div><div class="ops-val">${cashExposure.High} / ${cashExposure.Medium} / ${cashExposure.Low}</div></div><div class="ops-row"><div><div class="ops-name">Evidence readiness</div><div class="ops-meta">Proofs captured at completion for audit trail</div></div><div class="ops-val">${cq.done}</div></div></div></div></div><div class="dash-grid-2"><div class="cos-panel"><div class="cos-panel-title">Top Control Focus Items</div><div class="focus-table"><div class="focus-row header"><div>Compliance</div><div>Risk</div><div>Owner</div><div>Status</div></div>${focusItems.map(item=>`<div class="focus-row"><div><div class="focus-name">${renderFYText(item.name)}</div><div class="ops-meta">${item.month} · Due ${item.due}</div></div><div data-label="Risk"><span class="control-pill ${riskClass(item.profile.risk)}">${item.profile.risk}</span></div><div data-label="Owner">${item.profile.responsible}</div><div data-label="Status"><span class="control-pill ${item.profile.escalation.cls}">${item.profile.escalation.label}</span></div></div>`).join('') || `<div class="nc-empty">All items in ${renderFYText(cq.period)} are completed.</div>`}</div></div><div class="cos-panel"><div class="cos-panel-title">Ownership Load</div><div class="ops-list">${Object.entries(ownerLoad).map(([owner,count])=>`<div class="ops-row"><div><div class="ops-name">${owner}</div><div class="ops-meta">Assigned compliances in ${renderFYText(cq.period)}</div></div><div class="ops-val">${count}</div></div>`).join('')}</div></div></div><div class="nc-section"><div class="nc-hd"><div class="nc-hd-title">Pending and Escalated Items</div><div class="nc-hd-count">${focusItems.length} items shown</div></div>${focusItems.length ? focusItems.map(item=>`<div class="nc-item"><div class="nc-cat-dot" style="background:${item.cat==='it'?'var(--it)':item.cat==='gst'?'var(--gst)':item.cat==='comp'?'var(--comp)':'var(--lab)'}"></div><div class="nc-body"><div class="nc-name">${renderFYText(item.name)}</div><div class="nc-month">${item.month} · Due ${item.due} · Internal ${formatShortDate(item.profile.internalDate)}</div><div class="nc-pen">${item.profile.responsible} → ${item.profile.reviewer} · ${item.profile.evidence.join(' · ')}</div></div><button data-action="show-compliance-month" data-saagar-args="${taxArgs([item.month])}" data-action-key="definition-02" class="exp-btn">Open →</button></div>`).join('') : `<div class="nc-empty">No pending items in this quarter.</div>`}</div>`;
   document.getElementById('dash-content').innerHTML = html;
   hydrateEvidenceCompleteness('fy'); // P1-32: async-fill the FY evidence-completeness meter (parallels renderMonth's hydrateEvidence)
+  stRelock();   // Fix 2: controls drawn while a save waits are locked too
 }
 
 /* ══════════════════════════════════════════════════════

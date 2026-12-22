@@ -311,6 +311,77 @@ function stIsPast(){ return stViewDate() < stRealToday(); }
 /* a Date object anchored at noon on the viewed day (avoids TZ slippage) */
 function stAnchorDate(){ return new Date(stViewDate()+'T12:00:00'); }
 
+/* DURABILITY (Fix 2): a "Saved" message waits for the real save. Identical text in every module page.
+   The page updates its lists and memory at once; only the success message, the form reset and the modal close wait for stSaved().
+   While a save waits (ST_BUSY > 0):
+   - every WRITE ENTRY FUNCTION of the page must start with "if (stBusy()) return;" (shows "Please wait, saving…", does nothing else);
+   - stLock() also disables every button, select, textarea and input (except hidden ones and the Home button) as a visual hint, and stRelock()
+     (call it at the end of each redraw) disables controls drawn during the wait;
+   - unlock re-enables ONLY the controls stLock disabled; after the success/failure step stSaved() calls the page's optional stAfterUnlock() so the page recomputes its own enable rules and applies deferred events. */
+var ST_MS = 10000, ST_BUSY = 0, ST_HELD = [];
+var ST_FAIL = 'Not saved yet. Keep the app open and try again.', ST_FAIL_CHG = 'Change not saved yet. Keep the app open.', ST_WAIT = 'Please wait, saving…';
+try { if (window.__ST_FLUSH_TIMEOUT_MS) ST_MS = Number(window.__ST_FLUSH_TIMEOUT_MS) || ST_MS; } catch (e) {}   /* test hook: it can only lengthen or shorten the wait */
+function stStore() { try { var p = window.parent && window.parent !== window ? window.parent.SaagarStore : null; return p || null; } catch (e) { return null; } }
+function stWill() {   /* true only when flush() really writes to a file or native store */
+  var p = stStore(); if (!p || typeof p.flush !== 'function') return false;
+  try { if (typeof p._status !== 'function') return true; var s = p._status(); return !!(s && s.hasFS === true); } catch (e) { return true; }
+}
+function stSay(m) { try { if (typeof showToast === 'function') showToast(m); else if (typeof toast === 'function') toast(m); } catch (e) {} }
+function stRun(fn) { try { if (fn) fn(); } catch (e) { try { console.warn('stRun: callback failed (' + (e && e.name) + ')'); } catch (e2) {} } }
+function stWrite(fn) { try { fn(); return true; } catch (e) { return false; } }   /* every write goes through here: false = the write itself failed */
+function stBusy() { if (ST_BUSY > 0) { stSay(ST_WAIT); return true; } return false; }
+function stLock(on) {
+  var i, list, el;
+  if (on) {
+    try { list = document.querySelectorAll('button, select, textarea, input'); } catch (e) { list = []; }
+    for (i = 0; i < list.length; i++) {
+      el = list[i];
+      if (el.disabled || el.id === 'st-v5-home-fab' || el.type === 'hidden') continue;
+      el.disabled = true; ST_HELD.push(el);
+    }
+  } else {
+    while (ST_HELD.length) ST_HELD.pop().disabled = false;
+  }
+}
+function stRelock() { if (ST_BUSY > 0) stLock(true); }
+function stAttempt() {   /* resolves true only if flush() answered true; never rejects; waits at most ST_MS */
+  return new Promise(function (res) {
+    var done = false, t = setTimeout(function () { fin(false); }, ST_MS);
+    function fin(v) { if (done) return; done = true; clearTimeout(t); res(v === true); }
+    try { Promise.resolve(stStore().flush()).then(fin, function () { fin(false); }); } catch (e) { fin(false); }
+  });
+}
+/* stSaved(onOk, onFail, failMsg): call AFTER the write and after the page redrew its list.
+   onOk runs only after flush() answered true (no real store: now, in the same tick). Otherwise failMsg (default ST_FAIL) is shown and onFail runs. */
+function stSaved(onOk, onFail, failMsg) {
+  if (!stWill()) { stRun(onOk); return false; }
+  ST_BUSY++; if (ST_BUSY === 1) stLock(true);
+  stAttempt().then(function (ok) {
+    ST_BUSY--; if (ST_BUSY === 0) stLock(false);
+    if (ok) stRun(onOk); else { stSay(failMsg || ST_FAIL); stRun(onFail); }
+    if (ST_BUSY === 0 && typeof stAfterUnlock === 'function') stRun(stAfterUnlock);   /* after the success/failure step, so a deferred shell event wins over the form reset */
+  });
+  return true;
+}
+/* Fix 2 (CRO Audit): page parts of the save wait.
+   __croPend: a NEW audit that was written but whose save did not answer true. A retry with the same date, store and CRO
+   replaces that record quietly (same id, no duplicate, no "replace?" question).
+   __croHeldId: id of the audit whose save failed (new or edit). History tags it "Not saved yet"; the form and its date are kept.
+   It is cleared by the next good save of anything (that flush makes it durable) or when that record is deleted.
+   __croDateWait: a shell day change that arrived during a wait or while an audit is held; applied only when neither holds. */
+var __croPend = null, __croDateWait = null, __croHeldId = null;
+function croDateHeld() { return ST_BUSY > 0 || !!__croHeldId; }
+function croApplyDateWait() {
+  if (croDateHeld() || !__croDateWait) return;
+  var w = __croDateWait; __croDateWait = null;
+  try { if (stIsValidYMD(w.v)) window.__stAsOf = w.v; stReRender(); } catch (e) {}
+}
+function croHeldDone() { if (__croHeldId) { __croHeldId = null; try { renderHistory(); } catch (e) {} } }   /* a good save: the untagged list is now true */
+function stAfterUnlock() {   /* the page's own enable rules (past view) win over the unlock; then a deferred day change is applied if nothing holds it */
+  try { stApplyReadOnly(); } catch (e) {}
+  croApplyDateWait();
+}
+
 /* ──────────────────────────────────────────
    TASK DEFINITIONS
 ────────────────────────────────────────── */
@@ -425,11 +496,13 @@ function croTargetProblems(){
   return out;
 }
 function croSaveTargets(){
+  if (stBusy()) return;   /* Fix 2: one save at a time */
   if(!stIsPast()){ const p=croTargetProblems(); if(p.length){ showToast(p[0].msg+' - targets not saved'); updDerived(); return; } }
   saveSettings(); // unchanged pinned function (it still shows its own read-only message on a past day)
 }
 /* U12-F-CRO-6: an audit cannot be dated after today */
 function croSubmitAudit(){
+  if (stBusy()) return;   /* Fix 2: a second tap while the save waits does nothing */
   const d=(document.getElementById('f-date')||{}).value;
   if(d&&d>stRealToday()){ showToast('Audit date cannot be in the future'); return; }
   submitAudit(); // unchanged pinned function
@@ -452,6 +525,7 @@ function croIssueNote(a){
 }
 
 function saveSettings(){
+  if (stBusy()) return;   /* Fix 2 */
   // READ-ONLY past: no save actions while viewing a past day
   if(stIsPast()){ showToast('Viewing a past day — settings are read-only'); return; }
   const prev=getS(); // P1-24 CARRY: never rebuild from scratch — unknown/sibling fields must survive
@@ -473,9 +547,9 @@ function saveSettings(){
     if(Object.keys(o).length) byStore[st.code]=o;
   });
   if(Object.keys(byStore).length) s.byStore=byStore; else delete s.byStore;
-  localStorage.setItem('cro_s_v3', JSON.stringify(s));
-  showToast('Targets saved!');
+  if (!stWrite(function () { localStorage.setItem('cro_s_v3', JSON.stringify(s)); })) { showToast(ST_FAIL); return; }   /* Fix 2: a failed write is never "saved" */
   buildTasks(); // rebuild to reflect new targets in cards
+  stSaved(function () { croHeldDone(); showToast('Targets saved!'); });   /* Fix 2: the message waits for the real save */
 }
 
 function loadSettingsForm(){
@@ -912,6 +986,7 @@ function buildGroomBody(t){
    INPUT HANDLERS
 ────────────────────────────────────────── */
 function setQual(tid,val){
+  if (stBusy()) return;   /* Fix 2: rating chips are divs, not locked; the audit being saved must not change */
   tData[tid]=tData[tid]||{};
   tData[tid].pts=val;
   QUAL_R.forEach(r=>{ document.getElementById(`rb-${tid}-${r.val}`).className='rbtn'+(val===r.val?' '+r.cls:''); });
@@ -1079,6 +1154,7 @@ function updScChips(){
    SUBMIT
 ────────────────────────────────────────── */
 function submitAudit(){
+  if (stBusy()) return;   /* Fix 2 */
   // READ-ONLY past: the model APPENDS, so a back-dated submit would duplicate. Block it.
   if(stIsPast()){ showToast('Viewing a past day — submission is disabled'); return; }
   const qualUnrated=TASKS.filter(t=>t.type==='qual'&&getTaskPts(t.id)===null);
@@ -1115,11 +1191,13 @@ function submitAudit(){
      Match is case/space-insensitive on CRO. */
   const dupKey=cro.trim().toLowerCase();
   let tgtIdx=-1;
+  var __stPend=null;   /* Fix 2: this audit's own earlier save that did not answer true */
   if(editingId){
     tgtIdx=all.findIndex(a=>a && a.id===editingId);
   }else{
-    tgtIdx=all.findIndex(a=>a && a.date===date && a.store===store && String(a.cro||'').trim().toLowerCase()===dupKey);
-    if(tgtIdx!==-1){
+    if(__croPend){ for(var __i=0;__i<all.length;__i++){ var __a=all[__i]; if(__a&&__a.id===__croPend.id&&__a.date===date&&__a.store===store&&String(__a.cro||'').trim().toLowerCase()===dupKey){ tgtIdx=__i; __stPend=__croPend; break; } } }
+    if(tgtIdx===-1) tgtIdx=all.findIndex(a=>a && a.date===date && a.store===store && String(a.cro||'').trim().toLowerCase()===dupKey);
+    if(tgtIdx!==-1&&!__stPend){
       if(!confirm('An audit already exists for this Chief Retail Officer at this store on this date. Replace the existing one?')){
         showToast('Duplicate audit — not saved');
         return;
@@ -1137,6 +1215,7 @@ function submitAudit(){
       submittedAt:prev.submittedAt||new Date().toISOString(),
       editedAt:new Date().toISOString()
     };
+    if(__stPend&&!__stPend.repl) delete audit.editedAt;   /* Fix 2: a retry of a NEW audit stays a new audit */
     all.splice(tgtIdx,1); // remove the old record so the rebuilt one replaces it (no double-count)
   }else{
     audit={
@@ -1147,12 +1226,18 @@ function submitAudit(){
     };
   }
   all.unshift(audit);
-  localStorage.setItem('cro_audits_v3',JSON.stringify(all));
-  showToast(editingId?'Audit updated':'Audit saved successfully!');
-  editingId=null; // clear edit state before resetForm re-renders
-  showModal(audit);
-  resetForm();
-  renderHistory();
+  var __stMsg=__stPend?__stPend.msg:(editingId?'Audit updated':'Audit saved successfully!');
+  var __stRepl=__stPend?__stPend.repl:(tgtIdx!==-1);
+  if(!stWrite(function(){ localStorage.setItem('cro_audits_v3',JSON.stringify(all)); })){ showToast(ST_FAIL); return; }   /* Fix 2: nothing written, form kept */
+  __croPend=null;
+  renderHistory();   /* Fix 2: the list shows the change at once */
+  stSaved(function(){   /* Fix 2: message, result modal (print / edit) and form reset only after the real save */
+    croHeldDone();
+    showToast(__stMsg);
+    editingId=null; // clear edit state before resetForm re-renders
+    showModal(audit);
+    resetForm();
+  }, function(){ if(!editingId) __croPend={ id:audit.id, msg:__stMsg, repl:__stRepl }; __croHeldId=audit.id; renderHistory(); });   /* form and its date kept; History tags the record; a retry replaces it */
 }
 
 function resetForm(){
@@ -1223,6 +1308,7 @@ function showModal(a){
     <button data-action="edit-audit-record" data-saagar-args="${croArgs(a.id)}" class="print-btn">✎ Edit this audit</button>
     <button data-action="print-audit-record" data-saagar-args="${croArgs(a.id)}" class="print-btn">🖨 Print / Save as PDF</button>`;
   document.getElementById('mo').classList.add('show');
+  stRelock();   /* Fix 2: a modal opened from History during a wait has locked buttons */
 }
 function hideMO(){ document.getElementById('mo').classList.remove('show'); }
 function closeMO(e){ if(e.target===document.getElementById('mo')) hideMO(); }
@@ -1265,22 +1351,29 @@ function renderHistory(){
       <div class="hi-bar" style="background:${g.color}"></div>
       <div class="hi-body">
         <div class="hi-date">${fmtDate(a.date)}</div>
-        <div><div class="hi-cro">${stEsc(a.cro)}</div><div class="hi-store">${stEsc(a.store)} · SM: ${stEsc(a.sm)}</div>${croIssueNote(a)}</div>
+        <div><div class="hi-cro">${stEsc(a.cro)}</div><div class="hi-store">${stEsc(a.store)} · SM: ${stEsc(a.sm)}</div>${croIssueNote(a)}${a.id===__croHeldId?'<div class="hi-store cro-unsaved" style="color:var(--amber)">&#9888; Not saved yet. Keep the app open and save it again.</div>':''}</div>
         <div class="hi-spill ${g.cls}">${a.total}/100</div>
         <button data-action="delete-audit-record" data-saagar-args="${croArgs(a.id)}" class="hi-del" title="Delete">✕</button>
       </div></div>`;
   }).join('');
   stApplyReadOnly(); // disable delete buttons when viewing a past day
+  stRelock();   /* Fix 2: rows drawn while a save waits are locked too */
 }
 function delAudit(id,e){
+  if (stBusy()) return;   /* Fix 2 */
   e.stopPropagation();
   // READ-ONLY past: never mutate stored records while viewing history
   if(stIsPast()){ showToast('Viewing a past day — delete is disabled'); return; }
   if(!confirm('Delete this audit record?')) return;
-  localStorage.setItem('cro_audits_v3',JSON.stringify(getAudits().filter(a=>a.id!==id)));
-  renderHistory(); showToast('Deleted');
+  if(!stWrite(function(){ localStorage.setItem('cro_audits_v3',JSON.stringify(getAudits().filter(a=>a.id!==id))); })){ showToast(ST_FAIL_CHG); return; }   /* Fix 2 */
+  if(__croPend&&__croPend.id===id) __croPend=null;
+  if(__croHeldId===id) __croHeldId=null;   /* the unsaved audit is resolved: it is gone */
+  if(editingId===id){ editingId=null; updEditNote(); updDupBanner(); }   /* a retry must not recreate the deleted record as "Audit updated" */
+  renderHistory();   /* the list shows the change at once */
+  if(!stSaved(function(){ croHeldDone(); showToast('Deleted'); }, null, ST_FAIL_CHG)) croApplyDateWait();   /* Fix 2: "Deleted" only after the real save */
 }
 function croDeleteAudit(id){
+  if (stBusy()) return;   /* Fix 2 */
   delAudit(id,{stopPropagation:function(){}});
 }
 function clearHF(){
@@ -1651,6 +1744,7 @@ function printAudit(id){
    TABS
 ────────────────────────────────────────── */
 function go(tab){
+  if (stBusy()) return;   /* Fix 2: tabs (plain divs, not locked) wait too */
   ['audit','dash','history','settings'].forEach(t=>{
     document.getElementById('sec-'+t).classList.toggle('active',t===tab);
     document.getElementById('tab-'+t).classList.toggle('active',t===tab);
@@ -1935,6 +2029,7 @@ function updDupBanner(){
 /* cro-dup-guard: EDIT-IN-PLACE loader — rehydrate an existing audit back into
    the entry form + tData, then flag editingId so submitAudit replaces it. */
 function loadAuditForEdit(id){
+  if (stBusy()) return;   /* Fix 2: the form must not change while its save waits */
   const a=getAudits().find(x=>x.id===id); if(!a) return;
   hideMO();
   go('audit');
@@ -2016,6 +2111,7 @@ function stReRender(){
   renderDash();            // dashboard now anchors to the selected date's week/month
   if(document.getElementById('sec-history')?.classList.contains('active')) renderHistory();
   stApplyReadOnly();       // lock/unlock submit + save + delete for the new view date
+  stRelock();              /* Fix 2 */
 }
 
 document.addEventListener('DOMContentLoaded',()=>{
@@ -2038,6 +2134,11 @@ SaagarRenderedComponents.connect(document.body,CroAuditRenderedPolicy,CroAuditDe
 /* shell view-date rail: the user picked a different day to VIEW */
 window.addEventListener('st-date', function(e){
   var v = e && e.detail;
+  if (croDateHeld()) {   /* Fix 2: applied after the save answers true, or once the unsaved audit is saved or deleted */
+    __croDateWait = { v: v };
+    if (ST_BUSY === 0) showToast('This audit is not saved yet. Save it again; the day changes after that.');
+    return;
+  }
   if(stIsValidYMD(v)) window.__stAsOf = v;   // adopt the new viewed day (ignore junk)
   stReRender();
 });

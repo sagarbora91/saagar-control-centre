@@ -505,6 +505,146 @@ function saveData() {
   localStorage.setItem('leavedesk_v3', JSON.stringify(data));
 }
 
+/* DURABILITY (Fix 2): a "Saved" message waits for the real save. Identical text in every module page.
+   The page updates its lists and memory at once; only the success message, the form reset and the modal close wait for stSaved().
+   While a save waits (ST_BUSY > 0):
+   - every WRITE ENTRY FUNCTION of the page must start with "if (stBusy()) return;" (shows "Please wait, saving…", does nothing else);
+   - stLock() also disables every button, select, textarea and input (except hidden ones and the Home button) as a visual hint, and stRelock()
+     (call it at the end of each redraw) disables controls drawn during the wait;
+   - unlock re-enables ONLY the controls stLock disabled; after the success/failure step stSaved() calls the page's optional stAfterUnlock() so the page recomputes its own enable rules and applies deferred events. */
+var ST_MS = 10000, ST_BUSY = 0, ST_HELD = [];
+var ST_FAIL = 'Not saved yet. Keep the app open and try again.', ST_FAIL_CHG = 'Change not saved yet. Keep the app open.', ST_WAIT = 'Please wait, saving…';
+try { if (window.__ST_FLUSH_TIMEOUT_MS) ST_MS = Number(window.__ST_FLUSH_TIMEOUT_MS) || ST_MS; } catch (e) {}   /* test hook: it can only lengthen or shorten the wait */
+function stStore() { try { var p = window.parent && window.parent !== window ? window.parent.SaagarStore : null; return p || null; } catch (e) { return null; } }
+function stWill() {   /* true only when flush() really writes to a file or native store */
+  var p = stStore(); if (!p || typeof p.flush !== 'function') return false;
+  try { if (typeof p._status !== 'function') return true; var s = p._status(); return !!(s && s.hasFS === true); } catch (e) { return true; }
+}
+function stSay(m) { try { if (typeof showToast === 'function') showToast(m); else if (typeof toast === 'function') toast(m); } catch (e) {} }
+function stRun(fn) { try { if (fn) fn(); } catch (e) { try { console.warn('stRun: callback failed (' + (e && e.name) + ')'); } catch (e2) {} } }
+function stWrite(fn) { try { fn(); return true; } catch (e) { return false; } }   /* every write goes through here: false = the write itself failed */
+function stBusy() { if (ST_BUSY > 0) { stSay(ST_WAIT); return true; } return false; }
+function stLock(on) {
+  var i, list, el;
+  if (on) {
+    try { list = document.querySelectorAll('button, select, textarea, input'); } catch (e) { list = []; }
+    for (i = 0; i < list.length; i++) {
+      el = list[i];
+      if (el.disabled || el.id === 'st-v5-home-fab' || el.type === 'hidden') continue;
+      el.disabled = true; ST_HELD.push(el);
+    }
+  } else {
+    while (ST_HELD.length) ST_HELD.pop().disabled = false;
+  }
+}
+function stRelock() { if (ST_BUSY > 0) stLock(true); }
+function stAttempt() {   /* resolves true only if flush() answered true; never rejects; waits at most ST_MS */
+  return new Promise(function (res) {
+    var done = false, t = setTimeout(function () { fin(false); }, ST_MS);
+    function fin(v) { if (done) return; done = true; clearTimeout(t); res(v === true); }
+    try { Promise.resolve(stStore().flush()).then(fin, function () { fin(false); }); } catch (e) { fin(false); }
+  });
+}
+/* stSaved(onOk, onFail, failMsg): call AFTER the write and after the page redrew its list.
+   onOk runs only after flush() answered true (no real store: now, in the same tick). Otherwise failMsg (default ST_FAIL) is shown and onFail runs. */
+function stSaved(onOk, onFail, failMsg) {
+  if (!stWill()) { stRun(onOk); return false; }
+  ST_BUSY++; if (ST_BUSY === 1) stLock(true);
+  stAttempt().then(function (ok) {
+    ST_BUSY--; if (ST_BUSY === 0) stLock(false);
+    if (ok) stRun(onOk); else { stSay(failMsg || ST_FAIL); stRun(onFail); }
+    if (ST_BUSY === 0 && typeof stAfterUnlock === 'function') stRun(stAfterUnlock);   /* after the success/failure step, so a deferred shell event wins over the form reset */
+  });
+  return true;
+}
+
+/* Fix 2 (Leave only): retry and rollback around the shared helper above.
+   __lvPend is a LIST of unsaved entries { kind, sig, msg, done, alive, cur, label } for the add kinds
+   ('leave', 'agenda', 'emp', 'bk', 'import') and the decisions ('decide'). msg = the success message, done = the form reset /
+   modal close, alive() = its records still exist, cur() = the signature of what its form shows now.
+   - A later tap with the same content as an entry whose records still exist only flushes again: no second record.
+   - A true flush of ANY action makes every earlier write durable: each other live entry is finished then (lvFinishOthers):
+     its form is reset if it still shows the same content, and one "Earlier … also saved." note names them all. Then the list is emptied.
+   - A finished entry is remembered in __lvFin (per kind) so that the SAME UNCHANGED form tapped again answers "Already saved".
+     That marker is disarmed (lvDisarm) by any edit of a form field, any window open/close, a month/day/view change,
+     any removal, clear-all or import, and after LV_FIN_MS; it is also consumed by the next tap of its kind.
+   - A failed approve/reject is retried from the existing Approvals button (openApprovals): flush only, no second decision;
+     each decision's message is shown only while its row still exists with that decision. */
+var __lvPend = [], __lvFin = {}, __lvDateWait = null, LV_FIN_MS = 30000;
+var LV_FAIL_DEC = 'Change not saved yet. Keep the app open and tap ✔ Approvals to save again.';
+function lvSig(a) { try { return JSON.stringify(a); } catch (e) { return 'x' + Math.random(); } }
+function lvLive(p) { try { return !p.alive || p.alive() === true; } catch (e) { return false; } }
+function lvDrop(p) { var i = __lvPend.indexOf(p); if (i >= 0) __lvPend.splice(i, 1); }
+function lvDisarm() { __lvFin = {}; }
+function lvFinishOthers() {   /* called after a true flush, once the own entry is out of the list */
+  var i, p, same, labels = [], arm = [];
+  for (i = 0; i < __lvPend.length; i++) {
+    p = __lvPend[i];
+    if (!lvLive(p)) continue;
+    same = true; try { same = !p.cur || p.cur() === p.sig; } catch (e) { same = false; }
+    if (same) { stRun(p.done); if (p.sig) arm.push(p); }
+    if (p.label && labels.indexOf(p.label) < 0) labels.push(p.label);
+  }
+  __lvPend = [];
+  for (i = 0; i < arm.length; i++) { arm[i].at = Date.now(); __lvFin[arm[i].kind] = arm[i]; }   /* armed after every reset, which may have closed a window */
+  if (labels.length) showToast('Earlier ' + labels.join(', ') + ' also saved.', 'success');
+}
+/* lvSaved(kind, ent, failMsg, onFail): call after the write and the redraw. kind null = no retry entry (settings, removals, clear). */
+function lvSaved(kind, ent, failMsg, onFail) {
+  lvDrop(ent);
+  return stSaved(function () { stRun(ent.done); stRun(ent.msg); lvFinishOthers(); },
+                 function () { if (kind) { ent.kind = kind; __lvPend.push(ent); } stRun(onFail); }, failMsg);
+}
+function lvDone(msg, failMsg) { return lvSaved(null, { msg: msg }, failMsg); }
+function lvRetry(kind, sig) {   /* true = a flush-only retry was started (or the content is already saved); the caller must stop */
+  var i, p = null, f = __lvFin[kind];
+  delete __lvFin[kind];
+  for (i = 0; i < __lvPend.length; i++) if (__lvPend[i].kind === kind && __lvPend[i].sig === sig) { p = __lvPend[i]; break; }
+  if (p) {
+    if (!lvLive(p)) { lvDrop(p); return false; }
+    lvSaved(kind, p, p.failMsg);
+    return true;
+  }
+  if (f && f.sig === sig && (Date.now() - (f.at || 0)) < LV_FIN_MS && lvLive(f)) {   /* the same unchanged form again, soon after: never a duplicate */
+    stRun(f.done); showToast('Already saved: ' + f.label + '.', 'success'); return true;
+  }
+  return false;
+}
+/* approve/reject: a failed save keeps its message; tapping Approvals flushes again (lvRetryDecisions) */
+function lvDecided(msg, key, id, decision) {
+  var ent = { msg: msg, alive: function () { return (data.leaves[key] || []).some(function (l) { return l && l.id === id && leaveStatus(l) === decision; }); } };
+  return lvSaved(null, ent, LV_FAIL_DEC, function () { __lvPend.push({ kind: 'decide', label: 'approval/rejection', parts: [ent], msg: ent.msg, alive: ent.alive }); });
+}
+function lvRetryDecisions() {   /* flush only; records nothing. false = nothing (live) to retry */
+  var i, parts = [], keep = [], all;
+  for (i = 0; i < __lvPend.length; i++) {
+    if (__lvPend[i].kind === 'decide') parts = parts.concat(__lvPend[i].parts || [__lvPend[i]]); else keep.push(__lvPend[i]);
+  }
+  __lvPend = keep;
+  parts = parts.filter(lvLive);   /* a decision whose row was removed or changed is not reported */
+  if (!parts.length) return false;
+  all = { label: 'approval/rejection', parts: parts,
+          msg: function () { parts.forEach(function (q) { if (lvLive(q)) stRun(q.msg); }); },
+          alive: function () { return parts.some(lvLive); } };
+  lvSaved('decide', all, LV_FAIL_DEC);
+  return true;
+}
+function lvHasLeaveIds(ids) { return ids.every(function (id) { return Object.keys(data.leaves).some(function (k) { return (data.leaves[k] || []).some(function (l) { return l && l.id === id; }); }); }); }
+function lvOpen(id) { var el = document.getElementById(id); return !!(el && el.classList.contains('active')); }
+function lvRedraw() {   /* redraw every open view from memory */
+  renderCalendar();
+  if (lvOpen('approvalsOverlay')) renderApprovals();
+  if (lvOpen('dayOverlay') && currentDayKey) openDayModal(currentDayKey);
+  if (lvOpen('empOverlay')) { renderEmpList(); renderBlackouts(); }
+}
+/* The write itself failed: memory goes back to what the store holds, the screen is redrawn, the form stays open. */
+function lvWriteFailed(msg) { try { data = loadData(); } catch (e) {} stSay(msg || ST_FAIL); lvRedraw(); }
+/* After a wait: re-apply the read-only rules, then a shell date change that arrived during the wait. */
+function stAfterUnlock() {
+  applyReadOnlyUI();
+  if (__lvDateWait !== null) { var d = __lvDateWait; __lvDateWait = null; lvApplyDate(d); }
+}
+
 // ═══════════════════════════════════════════════════
 //  W2-4: APPROVAL WORKFLOW + FY ENTITLEMENTS
 //  Status model (ADDITIVE — legacy rows have no status field):
@@ -831,6 +971,7 @@ function updateApprovalsBadge() {
 }
 
 function decideLeave(key, id, decision) {
+  if (stBusy()) return;   /* Fix 2: nothing starts while a save waits */
   if (guardReadOnly()) return;   // no decisions on a past-date view
   if (!['approved','rejected'].includes(decision)) return;
   if (guardManager('approve or reject leave')) return;
@@ -844,7 +985,7 @@ function decideLeave(key, id, decision) {
   l.status    = decision;
   l.decidedBy = actor;   // the person who really decided (approvedBy stays the approver named on the request)
   l.decidedAt = new Date().toISOString();
-  saveData();
+  if (!stWrite(function () { saveData(); })) { closeOverlay('staffOverlay'); lvWriteFailed(ST_FAIL_CHG); return; }   /* Fix 2: a failed write is shown, the decision is undone in memory */
   renderCalendar();
   if (document.getElementById('approvalsOverlay').classList.contains('active')) renderApprovals();
   if (document.getElementById('dayOverlay').classList.contains('active') && currentDayKey) openDayModal(currentDayKey);
@@ -859,11 +1000,16 @@ function decideLeave(key, id, decision) {
       if (u > q) note += ' ⚠ ' + l.name + ' is now over the ' + l.category + ' balance (' + (u % 1 === 0 ? u : u.toFixed(1)) + ' of ' + q + ').';
     }
   }
-  showToast((decision === 'approved' ? 'Leave approved — now live for floor gate & payroll' : 'Leave rejected — kept for audit') + note,
-            decision === 'approved' ? 'success' : 'info');
+  lvDecided(function () {   /* Fix 2: the decision message waits for the real save; a failure points to Approvals for a flush-only retry */
+    showToast((decision === 'approved' ? 'Leave approved — now live for floor gate & payroll' : 'Leave rejected — kept for audit') + note,
+              decision === 'approved' ? 'success' : 'info');
+  }, key, id, decision);
 }
 
-function openApprovals() { renderApprovals(); openOverlay('approvalsOverlay'); }
+function openApprovals() {
+  if (__lvPend.some(function (p) { return p.kind === 'decide'; })) { if (stBusy()) return; lvRetryDecisions(); }   /* Fix 2: an unsaved approve/reject is saved again (flush only) */
+  renderApprovals(); openOverlay('approvalsOverlay');
+}
 function closeApprovals(e) {
   if (e && e.target !== document.getElementById('approvalsOverlay')) return;
   closeOverlay('approvalsOverlay');
@@ -878,6 +1024,7 @@ function renderApprovals() {
     es.innerHTML = '<div class="empty-icon">✅</div>';
     es.appendChild(document.createTextNode('No pending leave requests.'));
     list.appendChild(es);
+    stRelock();
     return;
   }
   const ro = isPastView();
@@ -901,6 +1048,7 @@ function renderApprovals() {
     }
     list.appendChild(row);
   });
+  stRelock();   /* Fix 2: controls drawn during a wait are locked too */
 }
 
 // ── Entitlement config UI (Staff Master modal) ──
@@ -912,6 +1060,7 @@ function renderEntDefaults() {
   });
 }
 function saveEntDefaults() {
+  if (stBusy()) return;   /* Fix 2 */
   if (guardReadOnly()) return;
   if (guardManager('change Staff Master settings')) return;
   const ent = loadEnt();
@@ -919,9 +1068,9 @@ function saveEntDefaults() {
     const el = document.getElementById('entDef' + i);
     if (el) ent.defaults[c] = Math.max(0, Number(el.value) || 0);
   });
-  saveEnt(ent);
+  if (!stWrite(function () { saveEnt(ent); })) { lvWriteFailed(ST_FAIL); return; }
   renderEmpList();
-  showToast('Entitlement defaults saved', 'success');
+  lvDone(function () { showToast('Entitlement defaults saved', 'success'); });   /* a retry rewrites the same values */
 }
 
 // ── Weekly-off config UI (Staff Master modal). FIXED day indices (wo0..wo6,
@@ -945,15 +1094,17 @@ function renderWeekOff() {
     lbl.appendChild(span);
     host.appendChild(lbl);
   });
+  stRelock();
 }
 function saveWeekOffFromUI() {
+  if (stBusy()) return;   /* Fix 2 */
   if (guardReadOnly()) return;
   if (guardManager('change Staff Master settings')) return;
   const days = [];
   for (let i = 0; i < 7; i++) { const el = document.getElementById('wo' + i); if (el && el.checked) days.push(i); }
-  saveWeekOff({ days });
+  if (!stWrite(function () { saveWeekOff({ days: days }); })) { lvWriteFailed(ST_FAIL); return; }
   renderCalendar();                      // re-tint immediately
-  showToast('Weekly-off saved', 'success');
+  lvDone(function () { showToast('Weekly-off saved', 'success'); });
 }
 
 // ── W12 P1-28 per-store cap config (mirrors renderWeekOff/saveWeekOffFromUI). ──
@@ -963,18 +1114,20 @@ function renderStoreCaps() {
   const b = document.getElementById('capHEMW');  if (b) b.value = caps.HEMW;
 }
 function saveStoreCapsFromUI() {
+  if (stBusy()) return;   /* Fix 2 */
   if (guardReadOnly()) return;
   if (guardManager('change Staff Master settings')) return;
   const a = document.getElementById('capWLMHW'), b = document.getElementById('capHEMW');
   // A BLANK field means "leave this cap unchanged" (not a hard 0) — clearing a field must not silently impose a
   // 0-cap that then flags every store as over-capacity. An explicitly typed '0' is still honoured (value!=='').
   const cur = loadCaps();
-  saveCaps({ WLMHW: (a && a.value!=='') ? a.value : cur.WLMHW, HEMW: (b && b.value!=='') ? b.value : cur.HEMW });
+  var capsIn = { WLMHW: (a && a.value!=='') ? a.value : cur.WLMHW, HEMW: (b && b.value!=='') ? b.value : cur.HEMW };
+  if (!stWrite(function () { saveCaps(capsIn); })) { lvWriteFailed(ST_FAIL); return; }
   renderStoreCaps();
   renderCalendar();
   // re-open the day modal only if it is currently open (refresh its store grid)
   if (currentDayKey && document.getElementById('dayOverlay').classList.contains('active')) openDayModal(currentDayKey);
-  showToast('Store caps saved', 'success');
+  lvDone(function () { showToast('Store caps saved', 'success'); });
 }
 
 // ── W12 P1-29 blackout config UI (Staff Master). guardReadOnly-gated writers that
@@ -989,6 +1142,7 @@ function renderBlackouts() {
     es.style.cssText = 'font-size:11px;color:var(--ink-dim);';
     es.textContent = 'No blackout dates or store holidays set.';
     host.appendChild(es);
+    stRelock();
     return;
   }
   entries.forEach(e => {
@@ -1007,8 +1161,10 @@ function renderBlackouts() {
     row.appendChild(info); row.appendChild(del);
     host.appendChild(row);
   });
+  stRelock();   /* Fix 2 */
 }
 function addBlackout() {
+  if (stBusy()) return;   /* Fix 2 */
   if (guardReadOnly()) return;
   if (guardManager('change Staff Master settings')) return;
   const from = document.getElementById('bkFrom').value, to = document.getElementById('bkTo').value;
@@ -1022,32 +1178,47 @@ function addBlackout() {
     label: document.getElementById('bkLabel').value
   });
   if (!entry) { showToast('Invalid blackout entry', 'error'); return; }
+  /* Fix 2: same entry again after a failed save = flush-only retry (no second blackout) */
+  var bkSig = lvBkFormSig();
+  if (lvRetry('bk', bkSig)) return;
   const cfg = loadBlackouts();
   cfg.entries.push(entry);
-  saveBlackouts(cfg);
+  if (!stWrite(function () { saveBlackouts(cfg); })) { lvWriteFailed(ST_FAIL); return; }
   renderBlackouts();
   renderCalendar();
-  document.getElementById('bkLabel').value = '';
-  document.getElementById('bkHard').checked = false;
-  showToast('Blackout saved', 'success');
+  lvSaved('bk', {
+    sig: bkSig, cur: lvBkFormSig, label: 'blackout',
+    done: function () { document.getElementById('bkLabel').value = ''; document.getElementById('bkHard').checked = false; },
+    msg: function () { showToast('Blackout saved', 'success'); },
+    alive: function () { return loadBlackouts().entries.some(function (x) { return x.id === entry.id; }); }
+  });
+}
+function lvBkFormSig() {   /* Fix 2: what the blackout form shows now */
+  var v = function (id) { var el = document.getElementById(id); return el ? el.value : ''; };
+  var hk = document.getElementById('bkHard');
+  return lvSig(['bk', v('bkFrom'), v('bkTo'), v('bkStore'), v('bkKind'), !!(hk && hk.checked), String(v('bkLabel') || '').trim()]);
 }
 function removeBlackout(id) {
+  if (stBusy()) return;   /* Fix 2 */
+  lvDisarm();   /* Fix 2: a removal or clear disarms every "Already saved" marker */
   if (guardReadOnly()) return;
   if (guardManager('change Staff Master settings')) return;
   const cfg = loadBlackouts();
   cfg.entries = cfg.entries.filter(e => e.id !== id);
-  saveBlackouts(cfg);
+  if (!stWrite(function () { saveBlackouts(cfg); })) { lvWriteFailed(ST_FAIL_CHG); return; }
   renderBlackouts();
   renderCalendar();
-  showToast('Blackout removed', 'info');
+  lvDone(function () { showToast('Blackout removed', 'info'); }, ST_FAIL_CHG);
 }
 
 let entEditorOpenFor = null;
 function toggleEntEditor(i) {
+  if (stBusy()) return;   /* Fix 2: the open editor is the form a pending save refers to */
   entEditorOpenFor = (entEditorOpenFor === i) ? null : i;
   renderEmpList();
 }
 function saveEntOverride(i) {
+  if (stBusy()) return;   /* Fix 2 */
   if (guardReadOnly()) return;
   if (guardManager('change Staff Master settings')) return;
   const emp = (data.employees || [])[i]; if (!emp) return;
@@ -1059,10 +1230,13 @@ function saveEntOverride(i) {
     if (v != null) { ov[c] = v; any = true; }
   });
   if (any) ent.perEmployee[k] = ov; else delete ent.perEmployee[k];
-  saveEnt(ent);
-  entEditorOpenFor = null;
-  renderEmpList();
-  showToast(any ? 'Entitlement override saved for ' + emp.name : 'Override cleared — using defaults', 'success');
+  if (!stWrite(function () { saveEnt(ent); })) { stSay(ST_FAIL); return; }   /* Fix 2: nothing in memory to undo; the editor stays open */
+  renderEmpList();   /* the list shows the new quota at once; the editor closes only after the real save */
+  lvDone(function () {
+    entEditorOpenFor = null;
+    renderEmpList();
+    showToast(any ? 'Entitlement override saved for ' + emp.name : 'Override cleared — using defaults', 'success');
+  });
 }
 
 function uid() {
@@ -1188,6 +1362,7 @@ function getFY(year, month) {
 }
 
 function prevMonth() {
+  lvDisarm();   /* Fix 2: a view change disarms "Already saved" */
   if (currentYear === START_YEAR && currentMonth === START_MONTH) return;
   currentMonth--;
   if (currentMonth < 0) { currentMonth = 11; currentYear--; }
@@ -1195,12 +1370,14 @@ function prevMonth() {
 }
 
 function nextMonth() {
+  lvDisarm();   /* Fix 2: a view change disarms "Already saved" */
   currentMonth++;
   if (currentMonth > 11) { currentMonth = 0; currentYear++; }
   renderCalendar();
 }
 
 function goToToday() {
+  lvDisarm();   /* Fix 2: a view change disarms "Already saved" */
   const now = new Date();
   currentYear  = now.getFullYear();
   currentMonth = now.getMonth();
@@ -1211,6 +1388,7 @@ function goToToday() {
 }
 
 function jumpToMonth(val) {
+  lvDisarm();   /* Fix 2: a view change disarms "Already saved" */
   if (!val) return;
   const [y, m] = val.split('-').map(Number);
   currentYear = y; currentMonth = m;
@@ -1362,6 +1540,7 @@ function renderCalendar() {
   renderStaffStrip();     // W12 P1-30 — next-7-days staffing strip (auto-refreshes via this funnel)
   updateApprovalsBadge();
   applyReadOnlyUI();
+  stRelock();   /* Fix 2: applyReadOnlyUI may have re-enabled header buttons during a wait */
 }
 
 // Reflect read-only (past-date) state on the header write-actions + banner.
@@ -1680,6 +1859,7 @@ function openDayModal(key) {
   }
 
   openOverlay('dayOverlay');
+  stRelock();   /* Fix 2 */
 }
 
 function closeDayModal(e) {
@@ -1745,6 +1925,7 @@ function openStaffDetail(key, idx) {
     body.appendChild(acts);
   }
   openOverlay('staffOverlay');
+  stRelock();   /* Fix 2 */
 }
 
 function closeStaffModal(e) {
@@ -1756,6 +1937,7 @@ function closeStaffModal(e) {
 //  ADD LEAVE
 // ═══════════════════════════════════════════════════
 function openAddLeaveModal(prefillDate) {
+  if (stBusy()) return;   /* Fix 2: it resets the add-leave form a pending save refers to */
   if (guardReadOnly()) return;   // viewing the past → no new records
   populateApproverSelect();   // W2-4: approver = SM/owner from the employee master (free-text fallback only when the master is empty)
   document.getElementById('leaveReason').value   = '';
@@ -1893,6 +2075,7 @@ function closeAddLeave(e) {
 }
 
 function submitLeave() {
+  if (stBusy()) return;   /* Fix 2: nothing starts while a save waits */
   if (guardReadOnly()) return;   // never write on a past-date view
   const empId    = document.getElementById('leaveName').value;
   const employee = (data.employees || []).find(e => e.id === empId);
@@ -1908,6 +2091,9 @@ function submitLeave() {
   const type     = document.getElementById('leaveType').value;
   const category = document.getElementById('leaveCategory').value;
   const reason   = document.getElementById('leaveReason').value.trim();
+  /* Fix 2: the same request again after a failed save = flush-only retry (no duplicate rows, no second balance question) */
+  var lvReqSig = lvLeaveFormSig();
+  if (lvRetry('leave', lvReqSig)) return;
 
   if (!approver) { showToast('Approver name is required', 'error');   return; }
   if (!from || !to) { showToast('Please select leave dates', 'error'); return; }
@@ -1964,6 +2150,7 @@ function submitLeave() {
 
   let d = new Date(from), end = new Date(to);
   let added = 0, blocked = 0, dupCount = 0, weekendSkipped = 0;
+  var addedIds = [];   /* Fix 2: rows this request created (retry check) */
 
   while (d <= end) {
     const key = d.toISOString().slice(0, 10);
@@ -1975,15 +2162,16 @@ function submitLeave() {
       } else if (!canAddLeave(key, type)) {
         blocked++;
       } else {
-        data.leaves[key].push({ id: uid(), name, type, category, reason, approvedBy: approver, leaveFrom: from, leaveTo: to, status: 'pending' });
+        var newId = uid();
+        data.leaves[key].push({ id: newId, name, type, category, reason, approvedBy: approver, leaveFrom: from, leaveTo: to, status: 'pending' });
+        addedIds.push(newId);
         added++;
       }
     } else { weekendSkipped++; }
     d.setDate(d.getDate() + 1);
   }
 
-  saveData();
-  closeOverlay('addLeaveOverlay');
+  if (!stWrite(function () { saveData(); })) { lvWriteFailed(ST_FAIL); return; }   /* Fix 2: rows undone in memory, the form stays open */
   renderCalendar();
   if (currentDayKey && document.getElementById('dayOverlay').classList.contains('active')) openDayModal(currentDayKey);
 
@@ -1992,13 +2180,34 @@ function submitLeave() {
   if (blocked  > 0) parts.push(`${blocked} skipped — day/shift full (max ${MAX_DAY}/day)`);
   if (dupCount > 0) parts.push(`${dupCount} skipped — duplicate`);
   if (weekendSkipped > 0 && added === 0 && blocked === 0 && dupCount === 0) parts.push(`${weekendSkipped} day(s) skipped — weekend/weekly-off`);
-  showToast(parts.join(', ') || 'Nothing added', added > 0 ? 'success' : 'error');
+  var msg = parts.join(', ') || 'Nothing added';
+  if (added === 0) { closeOverlay('addLeaveOverlay'); showToast(msg, 'error'); return; }   /* nothing new: no "saved" claim, no wait */
+  /* Fix 2: the "submitted" message and the modal close wait for the real save */
+  lvSaved('leave', {
+    sig: lvReqSig, cur: lvLeaveFormSig, label: 'leave request',
+    done: function () { closeOverlay('addLeaveOverlay'); },
+    msg: function () {   /* L1: rows decided meanwhile (approved/rejected before a retry) are reported as saved, not as pending */
+      var still = lvLeaveStatusCount(addedIds, 'pending');
+      showToast(still === addedIds.length ? msg : (added + ' day(s) saved' + (still ? ' (' + still + ' still pending approval)' : ' (already decided)')), 'success');
+    },
+    alive: function () { return lvHasLeaveIds(addedIds); }
+  });
+}
+function lvLeaveFormSig() {   /* Fix 2: what the add-leave form shows now */
+  var v = function (id) { var el = document.getElementById(id); return el ? String(el.value == null ? '' : el.value) : ''; };
+  return lvSig(['leave', v('leaveName'), v('leaveApprover').trim(), v('leaveFrom'), v('leaveTo'), v('leaveType'), v('leaveCategory'), v('leaveReason').trim()]);
+}
+function lvLeaveStatusCount(ids, status) {
+  var n = 0;
+  Object.keys(data.leaves).forEach(function (k) { (data.leaves[k] || []).forEach(function (l) { if (l && ids.indexOf(l.id) >= 0 && leaveStatus(l) === status) n++; }); });
+  return n;
 }
 
 // ═══════════════════════════════════════════════════
 //  ADD AGENDA
 // ═══════════════════════════════════════════════════
 function openAddAgendaModal(prefillDate) {
+  if (stBusy()) return;   /* Fix 2: it resets the agenda form a pending save refers to */
   if (guardReadOnly()) return;   // viewing the past → no new agenda
   document.getElementById('agendaTitle').value = '';
   document.getElementById('agendaDesc').value  = '';
@@ -2014,6 +2223,7 @@ function closeAddAgenda(e) {
 }
 
 function submitAgenda() {
+  if (stBusy()) return;   /* Fix 2 */
   if (guardReadOnly()) return;   // never write on a past-date view
   const date        = document.getElementById('agendaDate').value;
   const title       = document.getElementById('agendaTitle').value.trim();
@@ -2023,37 +2233,53 @@ function submitAgenda() {
 
   if (!date || !title) { showToast('Date and title are required', 'error'); return; }
   if (!['meeting','agenda','reminder'].includes(type)) { showToast('Invalid type', 'error'); return; }
+  /* Fix 2: the same item again after a failed save = flush-only retry (no second agenda row) */
+  var agSig = lvAgendaFormSig();
+  if (lvRetry('agenda', agSig)) return;
 
+  var agId = uid();
   if (!data.agendas[date]) data.agendas[date] = [];
-  data.agendas[date].push({ id: uid(), title, time, type, description });
+  data.agendas[date].push({ id: agId, title, time, type, description });
   data.agendas[date].sort((a, b) => (a.time || '99:99') > (b.time || '99:99') ? 1 : -1);
 
-  saveData();
-  closeOverlay('addAgendaOverlay');
+  if (!stWrite(function () { saveData(); })) { lvWriteFailed(ST_FAIL); return; }
   renderCalendar();
   if (currentDayKey && currentDayKey === date) openDayModal(currentDayKey);
-  showToast('Agenda item added', 'success');
+  lvSaved('agenda', { sig: agSig, cur: lvAgendaFormSig, label: 'agenda item',
+    done: function () { closeOverlay('addAgendaOverlay'); },
+    msg: function () { showToast('Agenda item added', 'success'); },
+    alive: function () { return (data.agendas[date] || []).some(function (a) { return a && a.id === agId; }); } });
+}
+function lvAgendaFormSig() {   /* Fix 2: what the agenda form shows now */
+  var v = function (id) { var el = document.getElementById(id); return el ? String(el.value == null ? '' : el.value) : ''; };
+  return lvSig(['agenda', v('agendaDate'), v('agendaTitle').trim(), v('agendaTime'), v('agendaType'), v('agendaDesc').trim()]);
 }
 
 // ═══════════════════════════════════════════════════
 //  REMOVE RECORDS
 // ═══════════════════════════════════════════════════
 function removeLeave(key, idx) {
+  if (stBusy()) return;   /* Fix 2 */
+  lvDisarm();   /* Fix 2: a removal or clear disarms every "Already saved" marker */
   if (guardReadOnly()) return;   // viewing the past → deletion disabled
   if (!confirm('Remove this leave record?')) return;
   data.leaves[key].splice(idx, 1);
   if (data.leaves[key].length === 0) delete data.leaves[key];
-  saveData(); renderCalendar(); openDayModal(key);
-  showToast('Leave removed', 'info');
+  if (!stWrite(function () { saveData(); })) { lvWriteFailed(ST_FAIL_CHG); return; }   /* Fix 2: the row comes back on screen */
+  renderCalendar(); openDayModal(key);   /* redrawn at once: no stale row index survives */
+  lvDone(function () { showToast('Leave removed', 'info'); }, ST_FAIL_CHG);
 }
 
 function removeAgenda(key, idx) {
+  if (stBusy()) return;   /* Fix 2 */
+  lvDisarm();   /* Fix 2: a removal or clear disarms every "Already saved" marker */
   if (guardReadOnly()) return;   // viewing the past → deletion disabled
   if (!confirm('Remove this agenda item?')) return;
   data.agendas[key].splice(idx, 1);
   if (data.agendas[key].length === 0) delete data.agendas[key];
-  saveData(); renderCalendar(); openDayModal(key);
-  showToast('Agenda removed', 'info');
+  if (!stWrite(function () { saveData(); })) { lvWriteFailed(ST_FAIL_CHG); return; }
+  renderCalendar(); openDayModal(key);
+  lvDone(function () { showToast('Agenda removed', 'info'); }, ST_FAIL_CHG);
 }
 
 // ═══════════════════════════════════════════════════
@@ -2172,6 +2398,7 @@ function onEmpIdSelect() {
 }
 
 function openEmployeeMaster() {
+  if (stBusy()) return;   /* Fix 2: it refills the Staff Master forms a pending save refers to */
   fillEmpIdSelect();
   renderEntDefaults();
   renderWeekOff();
@@ -2196,6 +2423,7 @@ function renderEmpList() {
     es.innerHTML = '<div class="empty-icon">👥</div>';
     es.appendChild(document.createTextNode('No employees yet. Add one below.'));
     list.appendChild(es);
+    stRelock();
     return;
   }
   const entAll = loadEnt();
@@ -2239,35 +2467,54 @@ function renderEmpList() {
       list.appendChild(ed);
     }
   });
+  stRelock();   /* Fix 2 */
 }
 
 function addEmployee() {
+  if (stBusy()) return;   /* Fix 2 */
   if (guardReadOnly()) return;   // viewing the past → master is read-only
   if (guardManager('change Staff Master settings')) return;
   const name = document.getElementById('empName').value.trim();
   const id   = document.getElementById('empId').value.trim();
   const dept = document.getElementById('empDept').value.trim();
   if (!name) { showToast('Employee name is required', 'error'); return; }
+  /* Fix 2: the same employee again after a failed save = flush-only retry (not "already exists") */
+  var empSig = lvEmpFormSig();
+  if (lvRetry('emp', empSig)) return;
   if ((data.employees || []).some(e => e.name.toLowerCase() === name.toLowerCase())) {
     showToast('Employee already exists', 'error'); return;
   }
-  data.employees.push({ id: uid(), name, empId: id, department: dept });
-  saveData();
-  document.getElementById('empName').value = '';
-  document.getElementById('empId').value   = '';  // resets <select> to placeholder or clears fallback input
-  document.getElementById('empDept').value = '';
+  var empRowId = uid();
+  data.employees.push({ id: empRowId, name, empId: id, department: dept });
+  if (!stWrite(function () { saveData(); })) { lvWriteFailed(ST_FAIL); return; }
   renderEmpList();
-  showToast(`${name} added to staff master`, 'success');
+  lvSaved('emp', {
+    sig: empSig, cur: lvEmpFormSig, label: 'staff member ' + name,
+    done: function () {
+      document.getElementById('empName').value = '';
+      document.getElementById('empId').value   = '';  // resets <select> to placeholder or clears fallback input
+      document.getElementById('empDept').value = '';
+    },
+    msg: function () { showToast(name + ' added to staff master', 'success'); },
+    alive: function () { return (data.employees || []).some(function (e) { return e && e.id === empRowId; }); }
+  });
+}
+function lvEmpFormSig() {   /* Fix 2: what the add-staff form shows now */
+  var v = function (id) { var el = document.getElementById(id); return el ? String(el.value == null ? '' : el.value).trim() : ''; };
+  return lvSig(['emp', v('empName').toLowerCase(), v('empId'), v('empDept')]);
 }
 
 function removeEmployee(idx) {
+  if (stBusy()) return;   /* Fix 2 */
+  lvDisarm();   /* Fix 2: a removal or clear disarms every "Already saved" marker */
   if (guardReadOnly()) return;   // viewing the past → master is read-only
   if (guardManager('change Staff Master settings')) return;
   const emp = data.employees[idx];
   if (!confirm(`Remove ${emp.name} from staff master?\n(Existing leave records will not be affected.)`)) return;
   data.employees.splice(idx, 1);
-  saveData(); renderEmpList();
-  showToast('Employee removed', 'info');
+  if (!stWrite(function () { saveData(); })) { lvWriteFailed(ST_FAIL_CHG); return; }
+  renderEmpList();
+  lvDone(function () { showToast('Employee removed', 'info'); }, ST_FAIL_CHG);
 }
 
 // ═══════════════════════════════════════════════════
@@ -2433,11 +2680,16 @@ function isWeekendDate(k) {
 }
 
 function importJSON(event) {
+  if (stBusy()) { event.target.value = ''; return; }   /* Fix 2 */
   if (guardReadOnly()) { event.target.value = ''; return; }   // no writes on past view
   const file = event.target.files[0];
   if (!file) return;
   const reader = new FileReader();
   reader.onload = e => {
+    if (stBusy()) { event.target.value = ''; return; }   /* Fix 2: a save may have started while the file was read */
+    /* Fix 2: the same file again after a failed save = flush-only retry (the merge is not repeated) */
+    var impSig = lvSig(['import', String(e.target.result)]);   /* the same file content */
+    if (lvRetry('import', impSig)) { event.target.value = ''; return; }
     try {
       const imp = JSON.parse(e.target.result);
       if (typeof imp !== 'object' || imp === null) throw new Error('Root must be an object');
@@ -2550,6 +2802,8 @@ function importJSON(event) {
 
       if (!confirm(`Import preview:\n• ${lCnt} valid leave record(s)\n• ${aCnt} valid agenda item(s)\n• ${validEmps.length} staff member(s), ${impBk.length} blackout/holiday entr${impBk.length === 1 ? 'y' : 'ies'}\n• ${skipped} record(s) skipped (invalid / weekly-off / missing fields)\n\nThis will MERGE with existing data. Continue?`)) return;
 
+      lvDisarm();   /* Fix 2: an import disarms every "Already saved" marker */
+      const impIds = { leaves: [], agendas: [], emps: [] };   /* Fix 2: records this import really added (its alive() check) */
       // ─── Merge with capacity checks ───
       let lAdded = 0, lSkipped = 0, aAdded = 0;
       Object.entries(validLeaves).forEach(([k, arr]) => {
@@ -2558,13 +2812,13 @@ function importJSON(event) {
           if (data.leaves[k].some(x => x.id === l.id)) return;
           if (leaveStatus(l) !== 'rejected' && data.leaves[k].some(x => leaveStatus(x) !== 'rejected' && x.name.toLowerCase() === l.name.toLowerCase() && (x.type === l.type || x.type === 'full_day' || l.type === 'full_day'))) { lSkipped++; return; }   /* same rule as submitLeave isDup: AM + PM half-days coexist; a rejected row neither blocks nor is blocked */
           if (leaveStatus(l) !== 'rejected' && !canAddLeave(k, l.type)) { lSkipped++; return; }
-          data.leaves[k].push(l); lAdded++;
+          data.leaves[k].push(l); lAdded++; impIds.leaves.push(l.id);
         });
       });
       Object.entries(validAgendas).forEach(([k, arr]) => {
         if (!data.agendas[k]) data.agendas[k] = [];
         arr.forEach(a => {
-          if (!data.agendas[k].some(x => x.id === a.id)) { data.agendas[k].push(a); aAdded++; }
+          if (!data.agendas[k].some(x => x.id === a.id)) { data.agendas[k].push(a); aAdded++; impIds.agendas.push(a.id); }
         });
       });
 
@@ -2572,24 +2826,35 @@ function importJSON(event) {
       validEmps.forEach(e => {
         if (data.employees.some(x => x && String(x.name).trim().toLowerCase() === e.name.toLowerCase())) return;   // already there: keep the existing row
         if (data.employees.some(x => x && x.id === e.id)) e.id = uid();
-        data.employees.push(e); eAdded++;
+        data.employees.push(e); eAdded++; impIds.emps.push(e.id);
       });
 
-      if (impEnt) {
-        const ent = loadEnt();
-        Object.assign(ent.defaults, impEnt.defaults);
-        Object.assign(ent.perEmployee, impEnt.perEmployee);
-        saveEnt(ent);
-      }
-      if (impWO) saveWeekOff(impWO);   // only overwrites when the backup carried a weekOff block
-      if (impCaps) saveCaps(Object.assign(loadCaps(), impCaps));   // only the caps the backup carried
-      if (impBk.length) {                                          // merge: add entries whose id is not already present
-        const cfg = loadBlackouts();
-        impBk.forEach(b => { if (!cfg.entries.some(x => x.id === b.id)) cfg.entries.push(b); });
-        saveBlackouts(cfg);
-      }
-      saveData(); renderCalendar();
-      showToast(`Imported: ${lAdded} leaves, ${aAdded} agendas${eAdded ? ', ' + eAdded + ' staff' : ''}. Skipped: ${skipped + lSkipped}`, 'success');
+      /* Fix 2: every write of the import goes through stWrite; a failed write is shown and memory goes back to the store */
+      var impOk = stWrite(function () {
+        if (impEnt) {
+          const ent = loadEnt();
+          Object.assign(ent.defaults, impEnt.defaults);
+          Object.assign(ent.perEmployee, impEnt.perEmployee);
+          saveEnt(ent);
+        }
+        if (impWO) saveWeekOff(impWO);   // only overwrites when the backup carried a weekOff block
+        if (impCaps) saveCaps(Object.assign(loadCaps(), impCaps));   // only the caps the backup carried
+        if (impBk.length) {                                          // merge: add entries whose id is not already present
+          const cfg = loadBlackouts();
+          impBk.forEach(b => { if (!cfg.entries.some(x => x.id === b.id)) cfg.entries.push(b); });
+          saveBlackouts(cfg);
+        }
+        saveData();
+      });
+      if (!impOk) { event.target.value = ''; lvWriteFailed(ST_FAIL); return; }
+      renderCalendar();
+      var impMsg = 'Imported: ' + lAdded + ' leaves, ' + aAdded + ' agendas' + (eAdded ? ', ' + eAdded + ' staff' : '') + '. Skipped: ' + (skipped + lSkipped);
+      lvSaved('import', { sig: impSig, label: 'import', msg: function () { showToast(impMsg, 'success'); },   /* the message waits for the real save */
+        alive: function () {   /* N1: only while at least one record this import added still exists (Clear all or removals end it) */
+          return impIds.leaves.some(function (id) { return lvHasLeaveIds([id]); })
+              || impIds.agendas.some(function (id) { return Object.keys(data.agendas).some(function (k) { return (data.agendas[k] || []).some(function (x) { return x && x.id === id; }); }); })
+              || impIds.emps.some(function (id) { return (data.employees || []).some(function (x) { return x && x.id === id; }); });
+        } });
     } catch(err) {
       showToast('Import failed: ' + err.message, 'error');
     }
@@ -2617,6 +2882,7 @@ function exportJSON() {
 //  CLEAR ALL — requires typing DELETE to confirm
 // ═══════════════════════════════════════════════════
 function openClearConfirm() {
+  if (stBusy()) return;   /* Fix 2 */
   document.getElementById('clearConfirmInput').value = '';
   const totLeaves  = Object.values(data.leaves).reduce((s, a) => s + a.length, 0);
   const totAgendas = Object.values(data.agendas).reduce((s, a) => s + a.length, 0);
@@ -2642,6 +2908,8 @@ function closeClearConfirm(e) {
 }
 
 function executeClearData() {
+  if (stBusy()) return;   /* Fix 2 */
+  lvDisarm();   /* Fix 2: a removal or clear disarms every "Already saved" marker */
   if (guardReadOnly()) return;   // viewing the past → destructive clear disabled
   if (document.getElementById('clearConfirmInput').value.trim() !== 'DELETE') {
     showToast('Type DELETE (uppercase) to confirm', 'error');
@@ -2649,14 +2917,15 @@ function executeClearData() {
     return;
   }
   data = { leaves: {}, agendas: {}, employees: [] };
-  try { localStorage.removeItem(ENT_KEY); } catch(e) {}
-  try { localStorage.removeItem(WEEKOFF_KEY); } catch(e) {}
-  try { localStorage.removeItem(CAPS_KEY); } catch(e) {}
-  try { localStorage.removeItem(BLACKOUT_KEY); } catch(e) {}
-  saveData();
-  closeOverlay('clearOverlay');
+  /* Fix 2: the four removals were silent (catch {}); now every write reports, and any failure shows the change text */
+  var clearOk = stWrite(function () { localStorage.removeItem(ENT_KEY); });
+  clearOk = stWrite(function () { localStorage.removeItem(WEEKOFF_KEY); }) && clearOk;
+  clearOk = stWrite(function () { localStorage.removeItem(CAPS_KEY); }) && clearOk;
+  clearOk = stWrite(function () { localStorage.removeItem(BLACKOUT_KEY); }) && clearOk;
+  clearOk = stWrite(function () { saveData(); }) && clearOk;
+  if (!clearOk) { lvWriteFailed(ST_FAIL_CHG); return; }   /* memory shows what the store really holds now */
   renderCalendar();
-  showToast('All data cleared', 'info');
+  lvDone(function () { closeOverlay('clearOverlay'); showToast('All data cleared', 'info'); }, ST_FAIL_CHG);
 }
 
 // ═══════════════════════════════════════════════════
@@ -2778,8 +3047,8 @@ function printCalendar() {
 // ═══════════════════════════════════════════════════
 //  HELPERS
 // ═══════════════════════════════════════════════════
-function openOverlay(id)  { document.getElementById(id).classList.add('active'); }
-function closeOverlay(id) { document.getElementById(id).classList.remove('active'); if (id === 'dayOverlay') currentDayKey = null; }
+function openOverlay(id)  { lvDisarm(); document.getElementById(id).classList.add('active'); }   /* Fix 2: opening or closing a window disarms "Already saved" */
+function closeOverlay(id) { lvDisarm(); document.getElementById(id).classList.remove('active'); if (id === 'dayOverlay') currentDayKey = null; }
 function todayISOStr()    { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }   /* audit: local date — toISOString gave the previous day in IST */
 
 function showToast(msg, type = 'info') {
@@ -2793,6 +3062,11 @@ function showToast(msg, type = 'info') {
   setTimeout(() => t.remove(), 3100);
 }
 
+/* Fix 2: typing in or changing any form field disarms "Already saved" (picking an import file does not: the file content is the signature) */
+function lvOnEdit(e) { var t = e && e.target; if (t && t.type === 'file') return; lvDisarm(); }
+document.addEventListener('input', lvOnEdit, true);
+document.addEventListener('change', lvOnEdit, true);
+
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   ['staffOverlay','addLeaveOverlay','addAgendaOverlay','dayOverlay','empOverlay','reportOverlay','clearOverlay','approvalsOverlay']
@@ -2804,13 +3078,19 @@ document.addEventListener('keydown', e => {
 // ═══════════════════════════════════════════════════
 // Re-point the calendar and refresh any open day view when the shell
 // publishes a new "as-of" date. e.detail is the new "YYYY-MM-DD".
-window.addEventListener('st-date', function (e) {
-  if (e && typeof e.detail === 'string') window.__stAsOf = e.detail;
+function lvApplyDate(detail) {
+  lvDisarm();   /* Fix 2: a day change disarms "Already saved" */
+  if (typeof detail === 'string') window.__stAsOf = detail;
   applyAsOfDate();   // re-points calendar to the new month + re-renders + syncs read-only UI
   // If a day modal is open, re-render it for the (possibly new) read-only state.
   if (document.getElementById('dayOverlay').classList.contains('active') && currentDayKey) {
     openDayModal(currentDayKey);
   }
+}
+window.addEventListener('st-date', function (e) {
+  var detail = (e && typeof e.detail === 'string') ? e.detail : undefined;
+  if (ST_BUSY > 0) { __lvDateWait = detail; return; }   /* Fix 2: applied by stAfterUnlock() right after the save answers */
+  lvApplyDate(detail);
 });
 
 // ── INIT ──

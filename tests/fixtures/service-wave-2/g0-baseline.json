@@ -11,8 +11,8 @@
     "sha256": "6f43e69dc8206422686f345e8224818d438ec9a50fc1a3800ca6e4502d459f8a"
   },
   "storageCore": {
-    "bytes": 92444,
-    "sha256": "5b6997f866e641b21dd3927ecae8d06e37f92192eab53c91f40c4bf8d5a8dfdd"
+    "bytes": 95084,
+    "sha256": "003a667ddaad30ca9c10ad1f57df837d77324b044d50bbf33c547eab88a09a75"
   },
   "analyser": {
     "bytes": 20945,
@@ -388,8 +388,8 @@
     "markerOffset": 1083
   },
   "expensePage": {
-    "bytes": 177168,
-    "sha256": "8c231ac500dcdb12c5a0de1302c55e7548fb57e0a8ca62a444fbd3c1ca9c5bbb"
+    "bytes": 211299,
+    "sha256": "3874ff57df4db3b3a41117fef554b590abc48b861fb48d40cbef4286325d809d"
   },
   "package": {
     "bytes": 20595,
@@ -417,7 +417,7 @@
   },
   "phase1Fixtures": {
     "capabilityRegisterSha256": "a5a60b3f811a2fc3538e8912795a7a81bf1bea6e2e628494f9751ced63cdbd5a",
-    "g0FrozenSha256": "d1eb6bed09ad51987e742b741a65c8b632622c7a8a85ad9cc490071a6425f0a4"
+    "g0FrozenSha256": "dd21d529c6d4c28572321b566141b5da643e81a4ee99fbc70f9cb833bbb6ea11"
   },
   "mah4": {
     "dynamicLocal": {

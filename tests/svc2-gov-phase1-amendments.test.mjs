@@ -42,6 +42,11 @@ const OLD_NOTICE = 'Money for counter sales is not posted to the Expense ledger 
 const NEW_NOTICE = 'Counter sale money is taken as a receipt in Billing and goes to the cash book.';
 const lit = (t) => t.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 
+// the one shared save-helper line of Fix 2, and the two ETP bans exactly as they stood at the wave start
+const SAVE_HELPER = 'function stStore() { try { var p = window.parent && window.parent !== window ? window.parent.SaagarStore : null; return p || null; } catch (e) { return null; } }';
+const ETP_BAN_HTML = String.raw`/SaagarEtp(?:NativeStore|VerifiedReader|ImportRuntime)|readFacts\s*\(|Capacitor\.Plugins|localStorage|indexedDB|window\.parent|parent\.postMessage|navigator\.share|\.download\s*=/);`;
+const ETP_BAN_ETP = String.raw`/SaagarEtp(?:NativeStore|VerifiedReader|ImportRuntime)|readFacts\s*\(|Capacitor\.Plugins|localStorage|indexedDB|window\.parent|parent\.postMessage/);`;
+
 // the nine files and what each may lose (old lines, by pattern) and gain (a count, and the text: every added line that is not blank or a
 // comment must match one of `added`). One entry per plan row.
 const ROWS = [
@@ -67,6 +72,17 @@ const ROWS = [
     added: [/^\s*has\(a\.jobHtml\(\), \/This job has been billed\\\. Parts cannot be issued or returned on it\\\. If a credit note was made, use Put back in stock\\\.\/\);\s*$/] },
   { rows: 'A-17', file: 'tests/svc1-ui-job.test.mjs', removed: [/\['JOB_CLOSED', \/This job is closed\\\.\/\]/], maxRemoved: 1, maxAdded: 1,
     added: [/^\s*for \(const \[code, text\] of \[.*\['JOB_CLOSED', \/This job has been billed\\\.\/\]\]\) \{\s*$/] },
+  // Storage fixes 1 and 2 (approval record STORAGE-FIX2-GUARD-EDITS-OWNER-APPROVAL-2026-12-22.json): the read-stall limit, and the save-helper exception in two ETP tests
+  { rows: 'A-20', allAdded: true, file: 'tests/native-storage-large-record-upgrade.test.mjs', removed: [/^  assert\.match\(core, \/NATIVE_READ_STALL_TIMEOUT_MS = 15000\/\);$/], maxRemoved: 1, maxAdded: 1,
+    added: [/^  assert\.match\(core, \/NATIVE_READ_STALL_TIMEOUT_MS = 45000\/\);$/] },
+  { rows: 'A-21', allAdded: true, file: 'tests/etp-module-import-ui.test.mjs', removed: [new RegExp('^' + lit('  assert.doesNotMatch(html, ' + ETP_BAN_HTML) + '$')], maxRemoved: 1, maxAdded: 4,
+    added: [new RegExp('^' + lit("  const SAVE_HELPER = '" + SAVE_HELPER + "';") + '$'),
+      new RegExp('^' + lit("  assert.equal(html.split(SAVE_HELPER).length, 2, 'the save helper line occurs exactly once');") + '$'),
+      new RegExp('^' + lit("  assert.doesNotMatch(html.replace(SAVE_HELPER, ''), " + ETP_BAN_HTML) + '$')] },
+  { rows: 'A-22', allAdded: true, file: 'tests/etp-module-shell.test.mjs', removed: [new RegExp('^' + lit('  assert.doesNotMatch(etp, ' + ETP_BAN_ETP) + '$')], maxRemoved: 1, maxAdded: 4,
+    added: [new RegExp('^' + lit("  const SAVE_HELPER = '" + SAVE_HELPER + "';") + '$'),
+      new RegExp('^' + lit("  assert.equal(etp.split(SAVE_HELPER).length, 2, 'the save helper line occurs exactly once');") + '$'),
+      new RegExp('^' + lit("  assert.doesNotMatch(etp.replace(SAVE_HELPER, ''), " + ETP_BAN_ETP) + '$')] },
   { rows: 'A-14', file: 'tests/fix-s02-reports-role.test.mjs', removed: [/assert\.equal\(listed\.length, 25 \+ svc\.length\);/], maxRemoved: 1, maxAdded: 3, added: [allOf(['const svc2 = ['].concat(TEN)), /^\s*assert\.equal\(listed\.length, 25 \+ svc\.length \+ svc2\.length\);\s*$/] }
 ];
 
@@ -84,10 +100,10 @@ function diffLines(oldText, newText) {
 const baseText = (rel) => git(['show', BASE + ':' + rel]);
 const nowText = (rel) => fs.readFileSync(path.join(REPO, rel), 'utf8');
 
-test('T15.1 the table names the twelve files of the approved rows (A-1 to A-15 of wave 2, A-16 and A-17 of wave 3; A-18 is the register), each exists at the wave start and now', { skip: SKIP }, () => {
-  assert.equal(ROWS.length, 12);
+test('T15.1 the table names the fifteen files of the approved rows (A-1 to A-15 of wave 2, A-16 and A-17 of wave 3, A-20 to A-22 of the storage fixes; A-18 is the register), each exists at the wave start and now', { skip: SKIP }, () => {
+  assert.equal(ROWS.length, 15);
   const rows = ROWS.flatMap((r) => r.rows.split(', '));
-  assert.deepEqual(rows.sort(), ['A-1', 'A-10', 'A-11', 'A-12', 'A-13', 'A-14', 'A-15', 'A-16', 'A-17', 'A-2', 'A-3', 'A-4', 'A-5', 'A-6', 'A-7', 'A-8', 'A-9']);
+  assert.deepEqual(rows.sort(), ['A-1', 'A-10', 'A-11', 'A-12', 'A-13', 'A-14', 'A-15', 'A-16', 'A-17', 'A-2', 'A-20', 'A-21', 'A-22', 'A-3', 'A-4', 'A-5', 'A-6', 'A-7', 'A-8', 'A-9']);
   for (const r of ROWS) {
     assert.ok(baseText(r.file).length > 100, r.file + ' at the wave start');
     assert.ok(fs.existsSync(path.join(REPO, r.file)), r.file + ' now');
@@ -103,6 +119,8 @@ for (const r of ROWS) {
     assert.deepEqual(strayAdded, [], 'an added line is not the text the approved row names (plan section 5)');
     assert.ok(d.removed.length <= r.maxRemoved, d.removed.length + ' lines removed, at most ' + r.maxRemoved + ' are approved');
     assert.ok(d.added.length <= r.maxAdded, d.added.length + ' lines added, at most ' + r.maxAdded + ' are approved');
+    // a row marked allAdded replaces a check: every new line it names must really be there, so the check cannot simply be deleted or commented out
+    if (r.allAdded) for (const re of r.added) assert.equal(d.added.filter((l) => re.test(l)).length, 1, 'a line the approved row names is missing: ' + re);
     for (const re of r.addedMustNotMatch || []) assert.deepEqual(d.added.filter((l) => re.test(l)), [], 'an added line does what the owner did not approve');
     // an approved edit never loosens an assertion into nothing: the number of assert calls cannot fall by more than the lines removed
     const count = (t) => (t.match(/assert\.|has\(|expect\(/g) || []).length;

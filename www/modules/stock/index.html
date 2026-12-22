@@ -537,11 +537,12 @@ function saveBrands(store, arr) {
     const raw = JSON.parse(localStorage.getItem(SK_BRANDS) || '{}');
     raw[store] = arr;
     localStorage.setItem(SK_BRANDS, JSON.stringify(raw));
-  } catch(e) {}
+    return true;
+  } catch(e) { return false; }   /* Fix 2: a failed write is reported to the caller (was swallowed) */
 }
 /* Brand Master brands the Store Manager removed from this store's Stock list (lower-case names). */
 function getHiddenBrands(store){ try{ var h=JSON.parse(localStorage.getItem(SK_BRANDS_HIDDEN)||'{}'); var a=h&&h[store]; return Array.isArray(a)?a.map(function(n){return String(n).trim().toLowerCase();}):[]; }catch(e){ return []; } }
-function saveHiddenBrands(store, arr){ try{ var h=JSON.parse(localStorage.getItem(SK_BRANDS_HIDDEN)||'{}'); if(!h||typeof h!=='object'||Array.isArray(h)) h={}; if(arr.length) h[store]=arr; else delete h[store]; localStorage.setItem(SK_BRANDS_HIDDEN, JSON.stringify(h)); }catch(e){} }
+function saveHiddenBrands(store, arr){ try{ var h=JSON.parse(localStorage.getItem(SK_BRANDS_HIDDEN)||'{}'); if(!h||typeof h!=='object'||Array.isArray(h)) h={}; if(arr.length) h[store]=arr; else delete h[store]; localStorage.setItem(SK_BRANDS_HIDDEN, JSON.stringify(h)); return true; }catch(e){ return false; } }
 
 /* ══════════════════════════════════════════════════
    STATE
@@ -751,6 +752,155 @@ function getCROs() { try { var a=JSON.parse(localStorage.getItem(SK_CROS)||'[]')
 function saveCROs(l) { localStorage.setItem(SK_CROS, JSON.stringify(l)); }
 function saveAppState() { localStorage.setItem(SK_STATE, JSON.stringify({ store:st.store, date:st.date })); }
 
+/* DURABILITY (Fix 2): a "Saved" message waits for the real save. Identical text in every module page.
+   The page updates its lists and memory at once; only the success message, the form reset and the modal close wait for stSaved().
+   While a save waits (ST_BUSY > 0):
+   - every WRITE ENTRY FUNCTION of the page must start with "if (stBusy()) return;" (shows "Please wait, saving…", does nothing else);
+   - stLock() also disables every button, select, textarea and input (except hidden ones and the Home button) as a visual hint, and stRelock()
+     (call it at the end of each redraw) disables controls drawn during the wait;
+   - unlock re-enables ONLY the controls stLock disabled; after the success/failure step stSaved() calls the page's optional stAfterUnlock() so the page recomputes its own enable rules and applies deferred events. */
+var ST_MS = 10000, ST_BUSY = 0, ST_HELD = [];
+var ST_FAIL = 'Not saved yet. Keep the app open and try again.', ST_FAIL_CHG = 'Change not saved yet. Keep the app open.', ST_WAIT = 'Please wait, saving…';
+try { if (window.__ST_FLUSH_TIMEOUT_MS) ST_MS = Number(window.__ST_FLUSH_TIMEOUT_MS) || ST_MS; } catch (e) {}   /* test hook: it can only lengthen or shorten the wait */
+function stStore() { try { var p = window.parent && window.parent !== window ? window.parent.SaagarStore : null; return p || null; } catch (e) { return null; } }
+function stWill() {   /* true only when flush() really writes to a file or native store */
+  var p = stStore(); if (!p || typeof p.flush !== 'function') return false;
+  try { if (typeof p._status !== 'function') return true; var s = p._status(); return !!(s && s.hasFS === true); } catch (e) { return true; }
+}
+function stSay(m) { try { if (typeof showToast === 'function') showToast(m); else if (typeof toast === 'function') toast(m); } catch (e) {} }
+function stRun(fn) { try { if (fn) fn(); } catch (e) { try { console.warn('stRun: callback failed (' + (e && e.name) + ')'); } catch (e2) {} } }
+function stWrite(fn) { try { fn(); return true; } catch (e) { return false; } }   /* every write goes through here: false = the write itself failed */
+function stBusy() { if (ST_BUSY > 0) { stSay(ST_WAIT); return true; } return false; }
+function stLock(on) {
+  var i, list, el;
+  if (on) {
+    try { list = document.querySelectorAll('button, select, textarea, input'); } catch (e) { list = []; }
+    for (i = 0; i < list.length; i++) {
+      el = list[i];
+      if (el.disabled || el.id === 'st-v5-home-fab' || el.type === 'hidden') continue;
+      el.disabled = true; ST_HELD.push(el);
+    }
+  } else {
+    while (ST_HELD.length) ST_HELD.pop().disabled = false;
+  }
+}
+function stRelock() { if (ST_BUSY > 0) stLock(true); }
+function stAttempt() {   /* resolves true only if flush() answered true; never rejects; waits at most ST_MS */
+  return new Promise(function (res) {
+    var done = false, t = setTimeout(function () { fin(false); }, ST_MS);
+    function fin(v) { if (done) return; done = true; clearTimeout(t); res(v === true); }
+    try { Promise.resolve(stStore().flush()).then(fin, function () { fin(false); }); } catch (e) { fin(false); }
+  });
+}
+/* stSaved(onOk, onFail, failMsg): call AFTER the write and after the page redrew its list.
+   onOk runs only after flush() answered true (no real store: now, in the same tick). Otherwise failMsg (default ST_FAIL) is shown and onFail runs. */
+function stSaved(onOk, onFail, failMsg) {
+  if (!stWill()) { stRun(onOk); return false; }
+  ST_BUSY++; if (ST_BUSY === 1) stLock(true);
+  stAttempt().then(function (ok) {
+    ST_BUSY--; if (ST_BUSY === 0) stLock(false);
+    if (ok) stRun(onOk); else { stSay(failMsg || ST_FAIL); stRun(onFail); }
+    if (ST_BUSY === 0 && typeof stAfterUnlock === 'function') stRun(stAfterUnlock);   /* after the success/failure step, so a deferred shell event wins over the form reset */
+  });
+  return true;
+}
+/* Stock page glue for Fix 2 (page-specific; not part of the shared helper text above).
+   - stkSaved(): stSaved() plus bookkeeping. Every flush gets a number when it STARTS (__stkFlushN). A true answer proves only the writes made
+     before that flush started, so "Save again" and a pending import retry are cleared only by a flush numbered after their write (mark).
+     __stkOkSeq counts true answers, so a field-edit failure that arrives after a later true is not shown.
+   - stkHold()/stkDone(fn): hold the busy flag across a long job (file import, Clear Everything) so no other page write can start meanwhile.
+     If the hold ends with no save asked, a field-edit check that was due during the hold runs now.
+   - stkQuiet(): field edits save silently (no message before or after, as before); one background check after the edits settle shows the failure text only,
+     and only if no later save has answered true meanwhile.
+   - stkRetryShow()/stkRetryRun(): after a failed save of Lock Opening, Submit Movements or Lock Closing the screen already shows the new state,
+     so a "Save again" control is shown; it only asks for the save again (records nothing, no PIN, never unlocks or re-opens).
+     Its label and messages name the action, store and day of the write, even after the screen moved to another day or store.
+   - stkBulkSaved(v): during a bulkAsync run flush() answers false by design, so the value bulkAsync resolves to (its own final save) decides. */
+var __stkQuietT = 0, __stkQuietDue = false, __stkOkSeq = 0, __stkFlushN = 0, __stkCurF = 0, __stkRedraw = false, __stkDateWait = '', __stkCroPend = '', __stkBrandPend = '', __stkRop = null, __stkImpPend = null, __stkRetry = null;
+var STK_FAIL_RETRY = 'Not saved yet. Keep the app open and tap "Save again".';
+function stkMarkOk(n) {   /* n = number of the flush that answered true */
+  __stkOkSeq++; __stkQuietDue = false;
+  if (__stkImpPend && n > __stkImpPend.mark) __stkImpPend = null;
+  if (__stkRetry && n > __stkRetry.mark) { __stkRetry = null; stkRetryHide(); }
+}
+function stkSaved(onOk, onFail, failMsg) {
+  var n = ++__stkFlushN;
+  return stSaved(function () { stkMarkOk(n); stRun(onOk); }, function () { __stkCurF = n; stRun(onFail); }, failMsg);
+}
+function stkHold() { ST_BUSY++; if (ST_BUSY === 1) stLock(true); }
+function stkDone(fn) {
+  ST_BUSY--; if (ST_BUSY === 0) stLock(false);
+  stRun(fn);
+  if (ST_BUSY === 0 && __stkQuietDue) { __stkQuietDue = false; stkQuietCheck(); }   /* the hold ended without a save: the due field-edit check runs now */
+  if (ST_BUSY === 0 && typeof stAfterUnlock === 'function') stRun(stAfterUnlock);
+}
+function stkQuietCheck() {
+  var mark = __stkOkSeq, n = ++__stkFlushN;
+  stAttempt().then(function (ok) {
+    if (ok) stkMarkOk(n);
+    else if (__stkOkSeq === mark) stSay(ST_FAIL_CHG);   /* not shown if a later save already answered true */
+  });
+}
+function stkQuiet() {
+  if (!stWill()) return;
+  if (__stkQuietT) clearTimeout(__stkQuietT);
+  __stkQuietT = setTimeout(function () {
+    __stkQuietT = 0;
+    if (ST_BUSY > 0) { __stkQuietDue = true; return; }   /* a save or a hold is running: its own flush covers these edits; if it asks none, stkDone runs the check */
+    stkQuietCheck();
+  }, Math.min(600, ST_MS));
+}
+function stkWhere() { return stStoreFull() + ', ' + fmtDate(st.date); }   /* the store and day on screen now (the write's own, when called at write time) */
+function stkFailRetry(what) { return 'Not saved yet: ' + what + ' (' + stkWhere() + '). Keep the app open and tap "Save again".'; }
+function stkRetryEl() {
+  var b = document.getElementById('stk-save-again');
+  if (!b) {
+    b = document.createElement('button'); b.id = 'stk-save-again'; b.type = 'button'; b.className = 'btn btn-gold btn-sm no-print';
+    b.style.cssText = 'position:fixed;left:50%;bottom:72px;transform:translateX(-50%);z-index:9000;display:none';
+    try { document.body.appendChild(b); } catch (e) {}
+  }
+  return b;
+}
+/* call as the onFail of a state-flip save (st.store/st.date are still the write's: date changes wait and store changes are refused during the save) */
+function stkRetryShow(what, okMsg) {
+  var where = stkWhere();
+  __stkRetry = { mark: __stkCurF - 1, ok: okMsg + ' (' + where + ')',
+    fail: 'Not saved yet: ' + what + ' (' + where + '). Keep the app open and tap "Save again".' };
+  var b = stkRetryEl(); b.textContent = 'Save again: ' + what + ' (' + where + ')'; b.disabled = false; b.style.display = ''; b.onclick = stkRetryRun;
+}
+function stkRetryHide() { var b = document.getElementById('stk-save-again'); if (b) { b.style.display = 'none'; b.onclick = null; } }
+function stkRetryRun() {
+  if (stBusy()) return;
+  var r = __stkRetry; if (!r) { stkRetryHide(); return; }
+  stkSaved(function () { stkRetryHide(); toast(r.ok, 'ok'); }, null, r.fail);   /* save again only: no write, no PIN */
+}
+function stkBulkSaved(v) { return stWill() ? v === true : true; }   /* no file store: as before */
+function stkRedrawTab() {
+  var t = st.tab;
+  if (t === 'opening') renderOpening(); else if (t === 'movements') renderMovements(); else if (t === 'closing') renderClosing();
+  else if (t === 'summary') renderSummary(); else if (t === 'monthly') renderMonthly(); else if (t === 'settings') renderSettings();
+}
+function stkBusyEdit(cbEl, checked) {   /* a field edit refused while a save waits: the screen is put back to the stored values after the answer */
+  if (!stBusy()) return false;
+  if (cbEl) cbEl.checked = !checked;
+  __stkRedraw = true;
+  return true;
+}
+function stkApplyDate(d) {
+  if (!validDateStr(d) || d === st.date) return;
+  st.date = d; saveAppState(); updateHeader(); goTab(st.tab);
+}
+function stkSameStored(map) {   /* true while every key still holds exactly what the import wrote */
+  var k, n = 0;
+  for (k in map) { if (!Object.prototype.hasOwnProperty.call(map, k)) continue; n++; if (localStorage.getItem(k) !== map[k]) return false; }
+  return n > 0;
+}
+function stAfterUnlock() {
+  var d = __stkDateWait; __stkDateWait = '';
+  if (d && validDateStr(d) && d !== st.date) { __stkRedraw = false; stkApplyDate(d); return; }   /* a shell date change that arrived during the wait */
+  if (__stkRedraw) { __stkRedraw = false; stkRedrawTab(); }
+}
+
 /* ══════════════════════════════════════════════════
    FIX 4 — COUNTED / TOTAL PHYSICAL LOGIC
    countDone flag distinguishes "genuine zero" from "not counted"
@@ -868,6 +1018,7 @@ function d5QmsClosedSales(date){
   }catch(e){ return null; }
 }
 function d5OpenTriage(brandId){
+  if(stBusy()) return;   // Fix 2
   if(roBlock()) return;
   if(st.mode!=='sm'){ toast('Only SM can update variance triage.','err'); return; }
   const brand=getBrandByBid(brandId);
@@ -1615,6 +1766,7 @@ function updateSettingsStatus(data) {
    UPDATE HANDLERS
 ══════════════════════════════════════════════════ */
 function updOpen(brandId, field, rawValue, inputEl) {
+  if (stkBusyEdit()) return;   // Fix 2: no write while a save waits; the screen is redrawn from the store afterwards
   if (roBlock()) return;  // VIEW-ONLY past: never write on a read
   // brandId is the bid() form; resolve to original brand name for data lookup
   const brand = getBrandByBid(brandId);
@@ -1652,7 +1804,8 @@ function updOpen(brandId, field, rawValue, inputEl) {
     data.opening[brand].verified = false;
   }
   if (field === 'croName' && rawValue) clearCROReq('opening', domId);
-  saveData(data);
+  if (!stWrite(function () { saveData(data); })) { stSay(ST_FAIL_CHG); return; }   // Fix 2: a failed write says so; the typed value stays in the box
+  stkQuiet();
 
   // Live-update computed cells (DOM IDs use bid() form)
   const o     = data.opening[brand];
@@ -1679,6 +1832,7 @@ function updOpen(brandId, field, rawValue, inputEl) {
 }
 
 function updMov(brandId, field, rawValue, inputEl) {
+  if (stkBusyEdit()) return;   // Fix 2: no write while a save waits
   if (roBlock()) return;  // VIEW-ONLY past: never write on a read
   const brand = getBrandByBid(brandId);
   const domId = bid(brand);
@@ -1716,7 +1870,8 @@ function updMov(brandId, field, rawValue, inputEl) {
     data.theftVerified = null;
     toast('Theft changed — SM verification reset. Verify again at closing lock.', 'warn');
   }
-  saveData(data);
+  if (!stWrite(function () { saveData(data); })) { stSay(ST_FAIL_CHG); return; }   // Fix 2: a failed write says so; the typed value stays in the box
+  stkQuiet();
 
   const net = netMov(m);
   _el('mov-net-'+domId, el => { el.textContent = varText(net); el.className = varClass(net); });
@@ -1731,6 +1886,7 @@ function updMov(brandId, field, rawValue, inputEl) {
 }
 
 function updClose(brandId, field, rawValue, inputEl) {
+  if (stkBusyEdit()) return;   // Fix 2: no write while a save waits
   if (roBlock()) return;  // VIEW-ONLY past: never write on a read
   const brand = getBrandByBid(brandId);
   const domId = bid(brand);
@@ -1756,7 +1912,8 @@ function updClose(brandId, field, rawValue, inputEl) {
     data.closing[brand].verified = false;
   }
   if (field === 'croName' && rawValue) clearCROReq('closing', domId);
-  saveData(data);
+  if (!stWrite(function () { saveData(data); })) { stSay(ST_FAIL_CHG); return; }   // Fix 2: a failed write says so; the typed value stays in the box
+  stkQuiet();
   updCloseSysCell(brand, data);  // pass original name
 
   // FIX 1: Refresh footer
@@ -1767,6 +1924,7 @@ function updClose(brandId, field, rawValue, inputEl) {
 }
 
 function updCountDone(section, brandId, checked, cbEl) {
+  if (stkBusyEdit(cbEl, checked)) return;   // Fix 2: no write while a save waits (tick reverted)
   if (roBlock()) { if (cbEl) cbEl.checked = !checked; return; }  // VIEW-ONLY past: revert + no write
   const brand = getBrandByBid(brandId);
   const domId = bid(brand);
@@ -1784,7 +1942,8 @@ function updCountDone(section, brandId, checked, cbEl) {
 
   entry.countDone = checked;
   entry.time      = nowTime();
-  saveData(data);
+  if (!stWrite(function () { saveData(data); })) { stSay(ST_FAIL_CHG); return; }   // Fix 2: a failed write says so; the typed value stays in the box
+  stkQuiet();
 
   if (section === 'opening') {
     _el('row-open-'+domId, el => el.className = openRowClass(entry));
@@ -1853,6 +2012,7 @@ function flashInput(input) {
    VERIFY / LOCK
 ══════════════════════════════════════════════════ */
 function toggleVerify(section, brandId) {
+  if (stBusy()) return;   // Fix 2: nothing while a save waits
   if (roBlock()) return;  // VIEW-ONLY past: never write on a read
   if (st.mode !== 'sm') { toast('Only SM can verify entries.', 'err'); return; }
   const brand  = getBrandByBid(brandId);
@@ -1861,7 +2021,7 @@ function toggleVerify(section, brandId) {
   const entry  = data[section][brand];
   if (!entry)  return;
   entry.verified = !entry.verified;
-  saveData(data);
+  if (!stWrite(function () { saveData(data); })) { stSay(ST_FAIL_CHG); return; }   // Fix 2: a failed write changes nothing on screen
 
   const rowId = section === 'opening' ? 'row-open-'+domId : 'row-close-'+domId;
   _el(rowId, el => {
@@ -1874,10 +2034,11 @@ function toggleVerify(section, brandId) {
   const row = document.getElementById(rowId);
   const btn = row?.querySelector('.vbtn');
   if (btn) { btn.textContent = entry.verified?'✓ Done':'Verify'; btn.className='vbtn'+(entry.verified?' done':''); }
-  toast(entry.verified?`${brand} verified ✓`:`${brand} unverified`, entry.verified?'ok':'');
+  stkSaved(function () { toast(entry.verified ? brand + ' verified ✓' : brand + ' unverified', entry.verified ? 'ok' : ''); }, null, ST_FAIL_CHG);   // Fix 2: message only after the real save
 }
 
 async function toggleLock(section) {
+  if (stBusy()) return;   // Fix 2: nothing while a save waits
   if (roBlock()) return;  // VIEW-ONLY past: never write on a read
   if (st.mode !== 'sm') { toast('Only SM can lock/unlock.', 'err'); return; }
   const data  = loadData();
@@ -1886,13 +2047,16 @@ async function toggleLock(section) {
   if (section === 'closing' && !data.closingLocked) { openPreLockSheet(); return; }
   if (data[key]) { openReopenSheet(section); return; }       // P1-5: unlock = audited re-open, no silent flip
   if(!await stReauth('Lock the Opening Stock count'))return;
+  if (stBusy()) return;   // Fix 2: another save started during the PIN step
   data[key] = true;
   data[section + 'LockedBy'] = stActor();                    // P1-5 stamp
   data[section + 'LockedAt'] = new Date().toISOString();     // P1-5 stamp
-  saveData(data);
-  toast(`${section==='opening'?'Opening':'Closing'} stock locked 🔒`, 'ok');
+  if (!stWrite(function () { saveData(data); })) { stSay(ST_FAIL); return; }   // Fix 2
   if (section === 'opening') renderOpening();
   else { renderMovements(); renderClosing(); }
+  var lockMsg = (section === 'opening' ? 'Opening' : 'Closing') + ' stock locked 🔒';
+  var lockWhat = (section === 'opening' ? 'Opening' : 'Closing') + ' lock';
+  stkSaved(function () { toast(lockMsg, 'ok'); }, function () { stkRetryShow(lockWhat, lockMsg); }, stkFailRetry(lockWhat));   // Fix 2: only after the real save; on failure "Save again" (the button now reads Unlock)
 }
 
 /* ══════════════════════════════════════════════════
@@ -1930,6 +2094,7 @@ function preLockClosing(data) {
 }
 
 function openPreLockSheet() {
+  if (stBusy()) return;   // Fix 2
   if (roBlock()) return;  // never open the sheet on a past (read-only) day
   if (st.mode !== 'sm') { toast('Only SM can lock/unlock.', 'err'); return; }
   const data  = loadData();
@@ -2013,6 +2178,7 @@ function closeLockCancel() {
 /* Confirm: re-load fresh, persist each edited remark, stamp closingSignoff,
    set closingLocked, then re-render. Additive only. */
 async function doLockClosing() {
+  if (stBusy()) return;   // Fix 2: nothing while a save waits
   if (roBlock()) { closeLockCancel(); return; }  // never write on a past day
   if (st.mode !== 'sm') { toast('Only SM can lock/unlock.', 'err'); closeLockCancel(); return; }
   const data   = loadData();  // fresh — do not close over the pre-sheet snapshot
@@ -2039,6 +2205,7 @@ async function doLockClosing() {
     data.theftVerified = { by: stActor(), at: new Date().toISOString() };   // SM guaranteed by guard above
   }
   if(!await stReauth('Lock and sign off the Closing Stock count'))return;
+  if (stBusy()) return;   // Fix 2: another save started during the PIN step
   const gapRemarks = {};
   inputs.forEach(inp => {
     const brand = getBrandByBid(inp.getAttribute('data-brand-id'));
@@ -2062,11 +2229,11 @@ async function doLockClosing() {
   data.closingLockedBy = stActor();                          // P1-5 stamp
   data.closingLockedAt = new Date().toISOString();           // P1-5 stamp
   data.closingLocked = true;
-  saveData(data);
-  closeLockCancel();
+  if (!stWrite(function () { saveData(data); })) { stSay(ST_FAIL); return; }   // Fix 2: sheet stays open
   renderMovements();
   renderClosing();
-  toast('Closing locked — sign-off recorded', 'ok');
+  stkSaved(function () { closeLockCancel(); toast('Closing locked — sign-off recorded', 'ok'); },
+    function () { closeLockCancel(); stkRetryShow('Closing lock and sign-off', 'Closing locked — sign-off recorded'); }, stkFailRetry('Closing lock and sign-off'));   // Fix 2: sheet closes and message shows only after the real save; on failure the sign-off is already made, so "Save again" only saves it (no second sign-off, no PIN)
 }
 
 function refreshLockUI(section, data) {
@@ -2082,6 +2249,7 @@ function refreshLockUI(section, data) {
    DAY MOVEMENTS — SUBMIT / RE-OPEN
 ══════════════════════════════════════════════════ */
 function submitMovements() {
+  if (stBusy()) return;   // Fix 2: nothing while a save waits
   if (roBlock()) return;  // VIEW-ONLY past: never write on a read
   const data = loadData();
   // P1-7 PRE-CHECK: theft units without a remark must be explained before submit
@@ -2090,12 +2258,14 @@ function submitMovements() {
   data.movementsSubmitted = true;
   data.movementsSubmittedBy = stActor();                     // P1-5 (CRO submit is by design — no SM gate here)
   data.movementsSubmittedAt = new Date().toISOString();
-  saveData(data);
+  if (!stWrite(function () { saveData(data); })) { stSay(ST_FAIL); return; }   // Fix 2
   updateClosingTabState(data);
   renderMovementsHeader(data);
-  toast('Day Movements submitted ✓ Closing Stock is now unlocked.', 'ok');
-  // Auto-navigate to closing after a short pause
-  setTimeout(() => goTab('closing'), 700);
+  stkSaved(function () {   // Fix 2: message and the move to Closing only after the real save
+    toast('Day Movements submitted ✓ Closing Stock is now unlocked.', 'ok');
+    // Auto-navigate to closing after a short pause
+    setTimeout(function () { goTab('closing'); }, 700);
+  }, function () { stkRetryShow('Day Movements submit', 'Day Movements submitted ✓ Closing Stock is now unlocked.'); }, stkFailRetry('Day Movements submit'));   // Fix 2: Submit is hidden now; "Save again" only saves
 }
 
 /* ── P1-7: THEFT REMARK SHEET (movements submit gate) ── */
@@ -2120,6 +2290,7 @@ function thfValidate() {
 }
 function theftSheetCancel() { document.getElementById('stock-theft-confirm').style.display = 'none'; }
 function doSubmitTheftRemarks() {
+  if (stBusy()) return;   // Fix 2: nothing while a save waits
   if (roBlock()) { theftSheetCancel(); return; }
   const data   = loadData();                    // fresh — mirrors doLockClosing
   const inputs = Array.from(document.querySelectorAll('#stock-theft-confirm .thf-remark'));
@@ -2128,7 +2299,8 @@ function doSubmitTheftRemarks() {
     const brand = getBrandByBid(i.getAttribute('data-brand-id'));
     if (data.movements[brand]) data.movements[brand].theftRemark = i.value.trim();
   });
-  saveData(data);
+  if (!stWrite(function () { saveData(data); })) { stSay(ST_FAIL); return; }   // Fix 2: sheet stays open
+  stkQuiet();   // Fix 2: the submit below asks for the real save; this only covers a submit that stops early
   theftSheetCancel();
   submitMovements();   // re-runs the gate; now clean → single submit path preserved
 }
@@ -2138,6 +2310,7 @@ function reopenMovements() { openReopenSheet('movements'); }
 /* ── P1-5: AUDITED RE-OPEN / UNLOCK SHEET (mandatory reason, logged) ── */
 let _ropSection = null;
 function openReopenSheet(section) {
+  if (stBusy()) return;   // Fix 2
   if (roBlock()) return;
   if (st.mode !== 'sm') { toast('Only SM can re-open.', 'err'); return; }
   _ropSection = section;
@@ -2155,29 +2328,47 @@ function ropValidate() {                                     // mirrors clkValid
   document.getElementById('rop-confirm-btn').disabled = !v;
   if (v) document.getElementById('rop-err').textContent = '';
 }
-function reopenCancel() { _ropSection = null; document.getElementById('stock-reopen-confirm').style.display = 'none'; }
+function reopenCancel() { _ropSection = null; __stkRop = null; document.getElementById('stock-reopen-confirm').style.display = 'none'; }
+/* Fix 2: the re-open written but not yet saved. A second Confirm with the same reason, while that re-open is still in the store, only asks for the save again: no second log entry. */
+function stkRopStored(p) {
+  var d = storedDay(p.key), rec = d && d.rec;
+  if (!rec || !Array.isArray(rec.reopenLog)) return false;
+  var open = p.section === 'movements' ? rec.movementsSubmitted !== true : rec[p.section + 'Locked'] !== true;
+  return open && rec.reopenLog.some(function (e) { return e && e.at === p.at && e.section === p.section && e.reason === p.reason; });
+}
+function stkRopMsg(section) {
+  return (section === 'movements' ? 'Day Movements re-opened'
+        : (section === 'opening' ? 'Opening' : 'Closing') + ' stock unlocked 🔓') + ' — recorded in audit trail';
+}
 async function doReopenConfirm() {
+  if (stBusy()) return;   // Fix 2: nothing while a save waits
   if (roBlock()) { reopenCancel(); return; }                 // never write on a past day
   if (st.mode !== 'sm') { toast('Only SM can re-open.', 'err'); reopenCancel(); return; }
   const section = _ropSection;
   if (!section) { reopenCancel(); return; }
   const reason = document.getElementById('rop-reason').value.trim();
   if (!reason) { document.getElementById('rop-err').textContent = 'Enter a reason to continue.'; return; }
+  var pend = __stkRop;
+  if (pend && pend.key === dataKey() && pend.section === section && pend.reason === reason && stkRopStored(pend)) {
+    stkSaved(function () { reopenCancel(); toast(stkRopMsg(section), 'warn'); });   // Fix 2: retry = save again only
+    return;
+  }
   if(!await stReauth('Re-open a locked section — this is permanently logged'))return;
+  if (stBusy()) return;   // Fix 2: another save started during the PIN step
   const data = loadData();                                   // fresh — mirror doLockClosing, no stale closure
   if (section === 'movements') data.movementsSubmitted = false;
   else data[section + 'Locked'] = false;                     // lockedBy/At intentionally NOT cleared
   data.reopenedCount = (Number.isInteger(data.reopenedCount) && data.reopenedCount >= 0 ? data.reopenedCount : 0) + 1;
   if (!Array.isArray(data.reopenLog)) data.reopenLog = [];
-  data.reopenLog.push({ section: section, by: stActor(), role: st.mode, at: new Date().toISOString(), reason: reason });
+  var ropEntry = { section: section, by: stActor(), role: st.mode, at: new Date().toISOString(), reason: reason };
+  data.reopenLog.push(ropEntry);
   if (data.reopenLog.length > 50) data.reopenLog = data.reopenLog.slice(-50);   // size guard, keep newest
-  saveData(data);
-  reopenCancel();
+  if (!stWrite(function () { saveData(data); })) { stSay(ST_FAIL); return; }   // Fix 2: sheet stays open
+  __stkRop = { key: dataKey(), section: section, reason: reason, at: ropEntry.at };
   if (section === 'opening') renderOpening();
   else if (section === 'closing') { renderMovements(); renderClosing(); }
   else { updateClosingTabState(data); renderMovementsHeader(data); }
-  toast((section === 'movements' ? 'Day Movements re-opened'
-        : (section === 'opening' ? 'Opening' : 'Closing') + ' stock unlocked 🔓') + ' — recorded in audit trail', 'warn');
+  stkSaved(function () { reopenCancel(); toast(stkRopMsg(section), 'warn'); });   // Fix 2: sheet closes and message shows only after the real save
 }
 
 // Sync the Closing tab button lock state and the movements section UI
@@ -2247,9 +2438,10 @@ function goTab(tab) {
   else if (tab === 'summary')   renderSummary();
   else if (tab === 'monthly')   renderMonthly();
   else if (tab === 'settings')  renderSettings();
+  stRelock();   // Fix 2: controls drawn while a save waits are locked too
 }
-function setStore(s)   { st.store = s; saveAppState(); updateHeader(); goTab(st.tab); }
-function setDate(d)    { if (!d) return; st.date = d; saveAppState(); updateHeader(); goTab(st.tab); }
+function setStore(s)   { if (stBusy()) return; st.store = s; saveAppState(); updateHeader(); goTab(st.tab); }   // Fix 2: no store switch while a save waits
+function setDate(d)    { if (stBusy()) return; if (!d) return; st.date = d; saveAppState(); updateHeader(); goTab(st.tab); }
 
 /* ── SM AUTH ── */
 function setMode(m) {
@@ -2303,31 +2495,39 @@ function commitMode(m) {
    CRO MANAGEMENT
 ══════════════════════════════════════════════════ */
 function addCRO() {
+  if (stBusy()) return;   // Fix 2: nothing while a save waits
   if (roBlock()) return;  // VIEW-ONLY past: no edits while viewing history
   const inp = document.getElementById('cro-inp');
   const n   = inp.value.trim();
   if (!n) return;
   const cros = getCROs();
-  if (cros.some(c => c.toLowerCase() === n.toLowerCase())) { toast('CRO name already exists.', 'err'); return; }
-  saveCROs([...cros, n]);
-  inp.value = '';
+  var added = function () { __stkCroPend = ''; inp.value = ''; toast('CRO added: ' + n, 'ok'); };
+  if (cros.some(c => c.toLowerCase() === n.toLowerCase())) {
+    if (__stkCroPend && __stkCroPend === n.toLowerCase()) { stkSaved(added); return; }   // Fix 2: retry after a failed save = save again only, no duplicate
+    toast('CRO name already exists.', 'err'); return;
+  }
+  if (!stWrite(function () { saveCROs(cros.concat([n])); })) { stSay(ST_FAIL); return; }   // Fix 2: name kept in the box
+  __stkCroPend = n.toLowerCase();
   renderSettings();
-  toast(`CRO added: ${n}`, 'ok');
+  stkSaved(added);   // Fix 2: box cleared and message shown only after the real save
 }
 function removeCRO(i) {
+  if (stBusy()) return;   // Fix 2: nothing while a save waits (the list index stays fresh)
   if (roBlock()) return;  // VIEW-ONLY past: no edits while viewing history
   const cros = getCROs();
   const n = cros[i];
   cros.splice(i, 1);
-  saveCROs(cros);
+  if (!stWrite(function () { saveCROs(cros); })) { stSay(ST_FAIL_CHG); return; }   // Fix 2
+  if (__stkCroPend && String(n || '').toLowerCase() === __stkCroPend) __stkCroPend = '';
   renderSettings();
-  toast(`Removed: ${n}`);
+  stkSaved(function () { toast('Removed: ' + n); }, null, ST_FAIL_CHG);   // Fix 2
 }
 
 /* ══════════════════════════════════════════════════
    BRAND MANAGEMENT (Settings → SM only)
 ══════════════════════════════════════════════════ */
 function addBrand() {
+  if (stBusy()) return;   // Fix 2: nothing while a save waits
   if (roBlock()) return;  // VIEW-ONLY past: never create/auto-init rows on a read
   if (st.mode !== 'sm') { toast('Only SM can add brands.', 'err'); return; }
   const inp = document.getElementById('brand-inp');
@@ -2335,23 +2535,37 @@ function addBrand() {
   if (!n) return;
   if (n.length > MAX_BRAND_NAME) { toast('Brand name is too long (maximum ' + MAX_BRAND_NAME + ' characters).', 'err'); return; }
   const brands = getBrands(st.store);
-  if (brands.some(b => b === n)) { toast('Brand already exists.', 'err'); return; }
+  var added = function () { __stkBrandPend = ''; inp.value = ''; toast('Brand added: ' + n, 'ok'); };
+  var initDay = function () {
+    // Initialise this brand in today's data so it appears immediately in all tabs
+    const data = loadData();
+    if (!data.opening[n])   data.opening[n]   = { display:null, storage:null, defective:null, yLoc:null, systemStock:null, remarks:'', croName:'', time:'', verified:false, countDone:false };
+    if (!data.movements[n]) data.movements[n] = { inward:null, outward:null, sales:null, grn:null, theft:null, theftRemark:'' };
+    if (!data.closing[n])   data.closing[n]   = { display:null, storage:null, defective:null, yLoc:null, remarks:'', croName:'', time:'', verified:false, countDone:false };
+    saveData(data);
+  };
+  if (brands.some(b => b === n)) {
+    if (__stkBrandPend && __stkBrandPend === st.store + '|' + st.date + '|' + n) {   // Fix 2: retry after a failed save: finish the same writes (no duplicate), then save again
+      if (!stWrite(initDay)) { stSay(ST_FAIL); return; }
+      renderSettings(); stkSaved(added); return;
+    }
+    toast('Brand already exists.', 'err'); return;
+  }
   const own = getOwnBrands(st.store);
   own.push(n);
-  saveBrands(st.store, own);
-  saveHiddenBrands(st.store, getHiddenBrands(st.store).filter(x => x !== n.toLowerCase()));
-  // Initialise this brand in today's data so it appears immediately in all tabs
-  const data = loadData();
-  if (!data.opening[n])   data.opening[n]   = { display:null, storage:null, defective:null, yLoc:null, systemStock:null, remarks:'', croName:'', time:'', verified:false, countDone:false };
-  if (!data.movements[n]) data.movements[n] = { inward:null, outward:null, sales:null, grn:null, theft:null, theftRemark:'' };
-  if (!data.closing[n])   data.closing[n]   = { display:null, storage:null, defective:null, yLoc:null, remarks:'', croName:'', time:'', verified:false, countDone:false };
-  saveData(data);
-  inp.value = '';
+  __stkBrandPend = st.store + '|' + st.date + '|' + n;
+  var wrote = stWrite(function () {   // Fix 2: every write of this action, none swallowed
+    if (!saveBrands(st.store, own)) throw new Error('brands');
+    if (!saveHiddenBrands(st.store, getHiddenBrands(st.store).filter(x => x !== n.toLowerCase()))) throw new Error('hidden');
+    initDay();
+  });
+  if (!wrote) { stSay(ST_FAIL); renderSettings(); return; }
   renderSettings();
-  toast(`Brand added: ${n}`, 'ok');
+  stkSaved(added);   // Fix 2: box cleared and message shown only after the real save
 }
 
 function removeBrand(i) {
+  if (stBusy()) return;   // Fix 2: nothing while a save waits (the list index stays fresh)
   if (roBlock()) return;  // VIEW-ONLY past: no edits while viewing history
   if (st.mode !== 'sm') { toast('Only SM can remove brands.', 'err'); return; }
   const brands = getBrands(st.store);
@@ -2361,20 +2575,27 @@ function removeBrand(i) {
   const key = String(name).trim().toLowerCase();
   const own = getOwnBrands(st.store);
   const oi  = own.findIndex(n => String(n).trim().toLowerCase() === key);
-  if (oi >= 0) { own.splice(oi, 1); saveBrands(st.store, own); }
-  if (getBrands(st.store).some(n => String(n).trim().toLowerCase() === key)) { const h = getHiddenBrands(st.store); h.push(key); saveHiddenBrands(st.store, h); }
+  var wrote = stWrite(function () {   // Fix 2: a failed write is reported (was swallowed)
+    if (oi >= 0) { own.splice(oi, 1); if (!saveBrands(st.store, own)) throw new Error('brands'); }
+    if (getBrands(st.store).some(n => String(n).trim().toLowerCase() === key)) { const h = getHiddenBrands(st.store); h.push(key); if (!saveHiddenBrands(st.store, h)) throw new Error('hidden'); }
+  });
   renderSettings();
-  toast(`Removed: ${name}`);
+  if (!wrote) { stSay(ST_FAIL_CHG); return; }
+  stkSaved(function () { toast('Removed: ' + name); }, null, ST_FAIL_CHG);   // Fix 2: message only after the real save
 }
 
 function resetBrandsToDefault() {
+  if (stBusy()) return;   // Fix 2: nothing while a save waits
   if (roBlock()) return;  // VIEW-ONLY past: no edits while viewing history
   if (st.mode !== 'sm') { toast('Only SM can reset brands.', 'err'); return; }
   if (!confirm('Reset brand list to factory defaults? Your entered stock data is NOT deleted.')) return;
-  saveBrands(st.store, [...DEFAULT_BRANDS[st.store]]);
-  saveHiddenBrands(st.store, []);
+  var wrote = stWrite(function () {   // Fix 2: a failed write is reported (was swallowed)
+    if (!saveBrands(st.store, DEFAULT_BRANDS[st.store].slice())) throw new Error('brands');
+    if (!saveHiddenBrands(st.store, [])) throw new Error('hidden');
+  });
   renderSettings();
-  toast('Brand list reset to defaults.', 'ok');
+  if (!wrote) { stSay(ST_FAIL_CHG); return; }
+  stkSaved(function () { toast('Brand list reset to defaults.', 'ok'); }, null, ST_FAIL_CHG);   // Fix 2
 }
 
 // Drag-to-reorder support
@@ -2383,6 +2604,7 @@ function brandDragStart(e, i) { _dragIdx = i; e.dataTransfer.effectAllowed = 'mo
 function brandDragOver(e)     { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }
 function brandDrop(e, toIdx) {
   e.preventDefault();
+  if (stBusy()) { _dragIdx = null; return; }   // Fix 2: nothing while a save waits
   if (roBlock()) { _dragIdx = null; return; }  // VIEW-ONLY past: no reorder writes
   const own = getOwnBrands(st.store);
   if (_dragIdx === null || _dragIdx === toIdx) return;
@@ -2390,8 +2612,10 @@ function brandDrop(e, toIdx) {
   const [moved] = own.splice(_dragIdx, 1);
   own.splice(toIdx, 0, moved);
   _dragIdx = null;
-  saveBrands(st.store, own);
+  var wrote = saveBrands(st.store, own);   // Fix 2: returns false on a failed write (was swallowed)
   renderSettings();
+  if (!wrote) { stSay(ST_FAIL_CHG); return; }
+  stkSaved(null, null, ST_FAIL_CHG);   // Fix 2: silent reorder; only a failed save shows text
 }
 
 /* ══════════════════════════════════════════════════
@@ -2523,15 +2747,26 @@ function negativeBalanceBrands(d){
 function validHiddenBrandsBlob(v){ return !!v && typeof v==='object' && !Array.isArray(v) && Object.keys(v).every(function(s){ return Array.isArray(v[s]) && v[s].every(function(n){ return typeof n==='string'; }); }); }
 
 function importJSON(input) {
+  if (stBusy()) { input.value=''; return; }   // Fix 2: nothing while a save waits
   if (roBlock()) { input.value=''; return; }  // VIEW-ONLY past: no imports while viewing history
   if (st.mode !== 'sm') { toast('Only SM can import data.', 'err'); input.value=''; return; }
   const file = input.files[0];
   if (!file) return;
   const reader = new FileReader();
+  stkHold();   // Fix 2: no other page write from here until this import has written and its save answered
+  var after = null;   // Fix 2: set once the import wrote; runs after the busy hold is dropped
+  reader.onerror = function () { input.value = ''; stkDone(function () { toast('Import error: the file could not be read.', 'err'); }); };
   reader.onload = async e => {
+   try {   // Fix 2: the finally below always drops the busy hold
     try {
       let parsed;
       try { parsed = JSON.parse(e.target.result); } catch(pe) { toast('Invalid JSON — cannot parse file.', 'err'); input.value=''; return; }
+      var impWrote = {}, impPend = __stkImpPend;
+      if (impPend && impPend.text === e.target.result && stkSameStored(impPend.wrote)) {   // Fix 2: the same file again after its save failed: save again only (no second audit stamp, no PIN)
+        goTab(st.tab); input.value = '';
+        after = function () { stkSaved(impPend.ok, null, impPend.failMsg); };
+        return;
+      }
 
       // Single-record format
       if (parsed.store && parsed.data) {
@@ -2551,8 +2786,11 @@ function importJSON(input) {
           stampImportOverwrite(norm.data, secs, ex.rec);
         }
         localStorage.setItem(SK_PREFIX + norm.store + '_' + norm.date, JSON.stringify(norm.data));
-        toast('Data imported ✓', 'ok');
+        impWrote[key] = localStorage.getItem(key);   // Fix 2: what this import wrote, for a save-again-only retry
         goTab(st.tab);
+        var impOk1 = function () { toast('Data imported ✓', 'ok'); };
+        __stkImpPend = { text: e.target.result, wrote: impWrote, ok: impOk1, failMsg: ST_FAIL, mark: __stkFlushN };
+        after = function () { stkSaved(impOk1); };   // Fix 2: message only after the real save
       }
       // Full-backup format: object of keyed records
       else if (typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -2560,11 +2798,12 @@ function importJSON(input) {
         for (const [k, v] of Object.entries(parsed)) {
           if (k === SK_CROS || k === SK_BRANDS || k === SK_STATE) {
             localStorage.setItem(k, JSON.stringify(v));
+            impWrote[k] = localStorage.getItem(k);
             count++;
             continue;
           }
           if (k === SK_BRANDS_HIDDEN) {
-            if (validHiddenBrandsBlob(v)) { localStorage.setItem(k, JSON.stringify(v)); count++; }
+            if (validHiddenBrandsBlob(v)) { localStorage.setItem(k, JSON.stringify(v)); impWrote[k] = localStorage.getItem(k); count++; }
             continue;
           }
           if (!k.startsWith(SK_PREFIX)) continue;
@@ -2585,20 +2824,27 @@ function importJSON(input) {
           }
           if (negativeBalanceBrands(norm.data).length) negDays++;
           localStorage.setItem(k, JSON.stringify(norm.data));
+          impWrote[k] = localStorage.getItem(k);
           count++;
         }
-        toast(`Full backup imported: ${count} records${failed?' ('+failed+' skipped)':''}`
-          + (keptLocked ? ` - ${keptLocked} locked day(s) kept because Owner approval was not given` : '')
-          + (negDays ? ` - ${negDays} day(s) have a negative closing balance, please review` : ''),
-          (count && !keptLocked && !negDays) ? 'ok' : 'warn');
+        var impMsg = 'Full backup imported: ' + count + ' records' + (failed ? ' (' + failed + ' skipped)' : '')
+          + (keptLocked ? ' - ' + keptLocked + ' locked day(s) kept because Owner approval was not given' : '')
+          + (negDays ? ' - ' + negDays + ' day(s) have a negative closing balance, please review' : '');
+        var impType = (count && !keptLocked && !negDays) ? 'ok' : 'warn';
+        var impNotes = [failed ? failed + ' skipped' : '', keptLocked ? keptLocked + ' locked day(s) kept because Owner approval was not given' : '', negDays ? negDays + ' day(s) have a negative closing balance, please review' : ''].filter(function (x) { return x; }).join(' - ');
+        var impFail = ST_FAIL + (impNotes ? ' Import notes: ' + impNotes + '.' : '');   // Fix 2: a failed save still shows the import's warnings
+        var impOk = function () { toast(impMsg, impType); };
         goTab(st.tab);
+        __stkImpPend = { text: e.target.result, wrote: impWrote, ok: impOk, failMsg: impFail, mark: __stkFlushN };
+        after = function () { stkSaved(impOk, null, impFail); };   // Fix 2: one save after the whole loop; message only after it answered
       } else {
         toast('Unrecognised file format.', 'err');
       }
     } catch(err) { toast('Import error: ' + err.message, 'err'); }
     input.value = '';
+   } finally { stkDone(after); }
   };
-  reader.readAsText(file);
+  try { reader.readAsText(file); } catch (re) { reader.onerror(); }   // Fix 2: a read that cannot start drops the hold
 }
 
 /* ══════════════════════════════════════════════════
@@ -2652,6 +2898,7 @@ function finishClearLog(at, patch){ try{ var a=JSON.parse(localStorage.getItem(S
   var e=a.find(function(x){ return x&&x.at===at; }); if(!e)return false; Object.assign(e, patch); localStorage.setItem(SK_CLEARLOG, JSON.stringify(a)); return true; }catch(err){ return false; } }
 function lastClear(){ try{ var a=JSON.parse(localStorage.getItem(SK_CLEARLOG)||'[]'); return Array.isArray(a)&&a.length?a[a.length-1]:null; }catch(e){ return null; } }
 async function clearDay() {
+  if (stBusy()) return;   // Fix 2: nothing while a save waits
   if (roBlock()) return;  // VIEW-ONLY past: never delete a read-only day
   const s = st.store==='titanworld'?'Titan World':'Helios';
   if (!confirm(`Clear ALL data for ${s} on ${fmtDate(st.date)}?\n\nThis cannot be undone.`)) return;
@@ -2660,12 +2907,15 @@ async function clearDay() {
   if (secs.length) {
     if (!await stReauth('Clear a locked, signed-off day - this is permanently logged')) { toast('Clear cancelled: the day is locked and Owner approval was not given. Nothing was changed.', 'warn'); return; }
     if (roBlock()) return;
+    if (stBusy()) return;   // Fix 2: another save started during the PIN step
     if (!writeClearLog({scope:'day', store:st.store, date:st.date, records:1, locked:1, stores:{}})) { toast('Could not write the clear log. Nothing was deleted.', 'err'); return; }
   }
-  localStorage.removeItem(dataKey());
-  toast('Day data cleared.'); goTab(st.tab);
+  if (!stWrite(function () { localStorage.removeItem(dataKey()); })) { stSay(ST_FAIL_CHG); return; }   // Fix 2
+  goTab(st.tab);
+  stkSaved(function () { toast('Day data cleared.'); }, null, ST_FAIL_CHG);   // Fix 2: message only after the real save
 }
 function clearAll() {
+  if (stBusy()) return;   // Fix 2: nothing while a save waits
   if (roBlock()) return;  // VIEW-ONLY past: no destructive actions while viewing history
   // Show the typed-DELETE confirmation modal
   document.getElementById('del-inp').value = '';
@@ -2677,6 +2927,7 @@ function clearAll() {
 let _delBusy = false;
 async function delConfirmSubmit() {
   if (_delBusy) return;
+  if (stBusy()) return;   // Fix 2: nothing while a save waits
   if (roBlock()) { delCancel(); return; }  // VIEW-ONLY past: never delete while viewing history
   if (st.mode !== 'sm') { delCancel(); toast('Only SM can clear all data.', 'err'); return; }
   if (document.getElementById('del-inp').value !== 'DELETE') {
@@ -2685,6 +2936,7 @@ async function delConfirmSubmit() {
   }
   document.getElementById('del-confirm-modal').style.display = 'none';
   _delBusy = true;
+  var held = false, then = null;   // Fix 2: busy hold for the whole wipe; `then` = the closing message, shown after the hold is dropped
   try {
     const keys = [], stores = {}; let locked = 0;
     for (let i=0; i<localStorage.length; i++) { const k=localStorage.key(i); if (k&&k.startsWith(SK_PREFIX)) keys.push(k); }
@@ -2695,31 +2947,40 @@ async function delConfirmSubmit() {
     });
     if (!await stReauth('Erase ALL stock data: ' + keys.length + ' day records, all stores' + (locked ? ' (' + locked + ' locked/signed-off)' : '') + '. This cannot be undone and is permanently logged')) return;
     if (roBlock()) return;
+    if (stBusy()) return;   // Fix 2: another save started during the PIN step
+    stkHold(); held = true;   // Fix 2: block every other page write while the wipe runs (a write made during a bulk is not journalled)
     /* S06-2: the log entry is written BEFORE the wipe (no log, no delete) and finished AFTER it */
     const logAt = writeClearLog({scope:'all', records:keys.length, locked:locked, stores:stores, done:false});
     if (!logAt) { toast('Could not write the clear log. Nothing was deleted.', 'err'); return; }
     toast('Clearing ' + keys.length + ' records...', 'warn');
     const CHUNK = 100;
+    var logged = false;
     const run = async () => {
       for (let i=0; i<keys.length; i+=CHUNK) {
         keys.slice(i, i+CHUNK).forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });
         await new Promise(r => setTimeout(r, 0));   // let the screen breathe between chunks
       }
+      /* Fix 2: finish the log inside the run, so it is part of the bulk's one durable save */
+      var gone = keys.filter(function (k) { return localStorage.getItem(k) === null; }).length;
+      logged = finishClearLog(logAt, { done: gone === keys.length, removed: gone });
     };
-    let failed = false;
+    let failed = false, bulkOk = true;
     try {
       let store = null;
       try { store = (window.parent && window.parent !== window) ? window.parent.SaagarStore : null; } catch (e) { store = null; }
-      if (store && typeof store.bulkAsync === 'function') await store.bulkAsync(run); else await run();
+      var bulkN = ++__stkFlushN;   // Fix 2: number of the bulk's own final save
+      if (store && typeof store.bulkAsync === 'function') bulkOk = stkBulkSaved(await store.bulkAsync(run));   // Fix 2: flush() answers false during a bulk; the value bulkAsync resolves to is its own final save
+      else { await run(); if (stWill()) bulkOk = await stAttempt(); }
     } catch (e) { failed = true; }
     const removed = keys.filter(k => localStorage.getItem(k) === null).length;
-    finishClearLog(logAt, { done: !failed && removed === keys.length, removed: removed });
-    if (failed || removed < keys.length) toast(removed + ' of ' + keys.length + ' records deleted - the rest could not be removed.', 'err');
-    else toast('All data permanently deleted.', 'err');
+    if (failed || !logged) finishClearLog(logAt, { done: !failed && removed === keys.length, removed: removed });
     goTab('opening');
+    if (removed < keys.length) then = function () { toast(removed + ' of ' + keys.length + ' records deleted - the rest could not be removed.', 'err'); };
+    else if (!failed && bulkOk) then = function () { stkMarkOk(bulkN); toast('All data permanently deleted.', 'err'); };
+    else then = function () { stSay(ST_FAIL_CHG); };   // Fix 2: the bulk rejected or its save did not answer true: never the success text
   } catch (err) {
     toast('Clear failed: ' + (err && err.message ? err.message : err), 'err');
-  } finally { _delBusy = false; }
+  } finally { _delBusy = false; if (held) stkDone(then); }
 }
 function delCancel() {
   document.getElementById('del-confirm-modal').style.display = 'none';
@@ -3159,6 +3420,7 @@ window.addEventListener('st-date', function (e) {
   var d = (e && e.detail) ? e.detail : '';
   if (!validDateStr(d)) d = asOfDate();      // fall back to current rail value / today
   if (!validDateStr(d)) return;
+  if (ST_BUSY > 0) { __stkDateWait = d; return; }   // Fix 2: applied right after the waiting save answers (stAfterUnlock)
   if (d === st.date) return;                 // no-op if unchanged
   st.date = d;
   saveAppState();                            // persist {store,date}; safe — not stock data

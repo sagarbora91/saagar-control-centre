@@ -1075,18 +1075,133 @@ function mirrorRowOutputs(){
   /* S10-F05: the shell and the reports read meta.run.status; keep it equal to the status of the period being shown */
   try{state.meta.run=state.meta.run||{};state.meta.run.status=runStatus(curKey());}catch(e){}
 }
+/* DURABILITY (Fix 2): a "Saved" message waits for the real save. Identical text in every module page.
+   The page updates its lists and memory at once; only the success message, the form reset and the modal close wait for stSaved().
+   While a save waits (ST_BUSY > 0):
+   - every WRITE ENTRY FUNCTION of the page must start with "if (stBusy()) return;" (shows "Please wait, saving…", does nothing else);
+   - stLock() also disables every button, select, textarea and input (except hidden ones and the Home button) as a visual hint, and stRelock()
+     (call it at the end of each redraw) disables controls drawn during the wait;
+   - unlock re-enables ONLY the controls stLock disabled; after the success/failure step stSaved() calls the page's optional stAfterUnlock() so the page recomputes its own enable rules and applies deferred events. */
+var ST_MS = 10000, ST_BUSY = 0, ST_HELD = [];
+var ST_FAIL = 'Not saved yet. Keep the app open and try again.', ST_FAIL_CHG = 'Change not saved yet. Keep the app open.', ST_WAIT = 'Please wait, saving…';
+try { if (window.__ST_FLUSH_TIMEOUT_MS) ST_MS = Number(window.__ST_FLUSH_TIMEOUT_MS) || ST_MS; } catch (e) {}   /* test hook: it can only lengthen or shorten the wait */
+function stStore() { try { var p = window.parent && window.parent !== window ? window.parent.SaagarStore : null; return p || null; } catch (e) { return null; } }
+function stWill() {   /* true only when flush() really writes to a file or native store */
+  var p = stStore(); if (!p || typeof p.flush !== 'function') return false;
+  try { if (typeof p._status !== 'function') return true; var s = p._status(); return !!(s && s.hasFS === true); } catch (e) { return true; }
+}
+function stSay(m) { try { if (typeof showToast === 'function') showToast(m); else if (typeof toast === 'function') toast(m); } catch (e) {} }
+function stRun(fn) { try { if (fn) fn(); } catch (e) { try { console.warn('stRun: callback failed (' + (e && e.name) + ')'); } catch (e2) {} } }
+function stWrite(fn) { try { fn(); return true; } catch (e) { return false; } }   /* every write goes through here: false = the write itself failed */
+function stBusy() { if (ST_BUSY > 0) { stSay(ST_WAIT); return true; } return false; }
+function stLock(on) {
+  var i, list, el;
+  if (on) {
+    try { list = document.querySelectorAll('button, select, textarea, input'); } catch (e) { list = []; }
+    for (i = 0; i < list.length; i++) {
+      el = list[i];
+      if (el.disabled || el.id === 'st-v5-home-fab' || el.type === 'hidden') continue;
+      el.disabled = true; ST_HELD.push(el);
+    }
+  } else {
+    while (ST_HELD.length) ST_HELD.pop().disabled = false;
+  }
+}
+function stRelock() { if (ST_BUSY > 0) stLock(true); }
+function stAttempt() {   /* resolves true only if flush() answered true; never rejects; waits at most ST_MS */
+  return new Promise(function (res) {
+    var done = false, t = setTimeout(function () { fin(false); }, ST_MS);
+    function fin(v) { if (done) return; done = true; clearTimeout(t); res(v === true); }
+    try { Promise.resolve(stStore().flush()).then(fin, function () { fin(false); }); } catch (e) { fin(false); }
+  });
+}
+/* stSaved(onOk, onFail, failMsg): call AFTER the write and after the page redrew its list.
+   onOk runs only after flush() answered true (no real store: now, in the same tick). Otherwise failMsg (default ST_FAIL) is shown and onFail runs. */
+function stSaved(onOk, onFail, failMsg) {
+  if (!stWill()) { stRun(onOk); return false; }
+  ST_BUSY++; if (ST_BUSY === 1) stLock(true);
+  stAttempt().then(function (ok) {
+    ST_BUSY--; if (ST_BUSY === 0) stLock(false);
+    if (ok) stRun(onOk); else { stSay(failMsg || ST_FAIL); stRun(onFail); }
+    if (ST_BUSY === 0 && typeof stAfterUnlock === 'function') stRun(stAfterUnlock);   /* after the success/failure step, so a deferred shell event wins over the form reset */
+  });
+  return true;
+}
+/* PAYROLL SAVING STATUS (Fix 2). Payroll autosaves while the user types (queueSave: 450 ms, then saveState(false)).
+   Typing path: no lock, no toast. The #save-status chip says "Saving…" from the first keystroke, "Saved" only after
+   flush() answered true for the newest write, and ST_FAIL on false/reject/timeout (the next edit or the Save button retries).
+   Explicit actions (buttons): stBusy() first, then pyCommit(): the pending 450 ms timer is cancelled, the whole state is
+   written now, and the action's success message waits for stSaved(). One status for both paths: only the newest attempt
+   (PY_SEQ) may change the chip, and never while a newer edit is still waiting for its timer. */
+var PY_SEQ = 0, PY_AUTO_BUSY = false, PY_AUTO_AGAIN = false, PY_CHIP_T = null, PY_SAVING = 'Saving…', PY_SAVED = 'Saved';
+var PY_FNF_FAIL = 'F&F not saved yet, so the PDF was not opened. Keep the app open and press Generate again.';
+var PY_LOCK_FAIL = 'Lock not saved yet. Keep the app open and press "Save lock again".';
+var __pyAdvPend = null, __pyFnfPend = null, __pyLockPend = null;   /* {seq, ...}: written by an explicit action, not yet confirmed saved */
+function pyChip(kind, text) {
+  var c = document.getElementById('save-status'); if (!c) return;
+  if (PY_CHIP_T) { clearTimeout(PY_CHIP_T); PY_CHIP_T = null; }
+  if (kind === 'ok') {
+    c.textContent = text || PY_SAVED; c.className = 'status-chip saved'; c.style.background = ''; c.style.color = '';
+    PY_CHIP_T = setTimeout(function () { PY_CHIP_T = null; c.textContent = 'Ready'; c.className = 'status-chip'; }, 1800);
+  } else if (kind === 'fail') { c.textContent = ST_FAIL; c.className = 'status-chip warn'; c.style.background = 'var(--red-bg)'; c.style.color = 'var(--red)'; }
+  else { c.textContent = PY_SAVING; c.className = 'status-chip'; c.style.background = ''; c.style.color = ''; }
+}
+function pyDurable(seq) {   /* a flush that started after a pending entry was written answered true: that entry is saved */
+  if (__pyAdvPend && seq > __pyAdvPend.seq) __pyAdvPend = null;
+  if (__pyFnfPend && seq > __pyFnfPend.seq) __pyFnfPend = null;
+  if (__pyLockPend && seq > __pyLockPend.seq) { __pyLockPend = null; if (ST_BUSY === 0) { try { renderApproval(); } catch (e) {} } }   /* the "Save lock again" button goes back to normal */
+}
+/* L1: leaving the page (Home, app to background): write typing that is still waiting for its 450 ms timer now,
+   so the shell's own flush on hide can save it. Only pending typing; nothing is written in the read-only view (no timer is ever set there). */
+function pyLeaveWrite() { if (dirtyTimer) saveState(false); }
+try { window.addEventListener('pagehide', pyLeaveWrite); } catch (e) {}
+try { document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') pyLeaveWrite(); }); } catch (e) {}
+function pyLatest(seq) { return seq === PY_SEQ && !dirtyTimer && !PY_AUTO_AGAIN; }
+function pyAuto() {   /* typing path, after the module's own timer wrote: one coalesced flush at a time */
+  if (!stWill()) { pyDurable(++PY_SEQ); pyChip('ok'); return; }
+  if (PY_AUTO_BUSY) { PY_AUTO_AGAIN = true; pyChip('saving'); return; }
+  PY_AUTO_BUSY = true;
+  var seq = ++PY_SEQ; pyChip('saving');
+  stAttempt().then(function (ok) {
+    PY_AUTO_BUSY = false;
+    if (ok) pyDurable(seq);
+    if (PY_AUTO_AGAIN) { PY_AUTO_AGAIN = false; pyAuto(); return; }   /* a newer write came in while this flush ran: flush again */
+    if (pyLatest(seq)) pyChip(ok ? 'ok' : 'fail');
+  });
+}
+/* pyWait: call AFTER saveState wrote. onOk (the success message, form reset) runs only after flush() answered true. */
+function pyWait(onOk, onFail, failMsg, okText) {
+  var seq = ++PY_SEQ; pyChip('saving');
+  stSaved(function () { pyDurable(seq); if (pyLatest(seq)) pyChip('ok', okText); stRun(onOk); },
+          function () { if (pyLatest(seq)) pyChip('fail'); stRun(onFail); }, failMsg);
+}
+/* pyCommit: explicit action. Cancels the 450 ms timer, writes the whole state now (so pending typing is in it), then pyWait. */
+function pyCommit(onOk, onFail, failMsg, okText) {
+  if (!saveState('w')) { stSay(failMsg || ST_FAIL); pyChip('fail'); stRun(onFail); return false; }
+  pyWait(onOk, onFail, failMsg, okText);
+  return true;
+}
 function saveState(show){
+  /* show===true: explicit Save (button, Ctrl+S): busy gate, write now, "Saved ✓" only after flush() answered true.
+     show===false: autosave (timer) or the write before a snapshot export: write, then the quiet chip status (pyAuto).
+     show==='w': write only, for pyCommit. Returns true only when the write itself succeeded. */
+  if(show===true&&stBusy())return false;
   // READ-ONLY-PAST: block persistence entirely. Explicit Save warns; auto-save is silent.
-  if(ST_READ_ONLY){if(show)stGuardWrite();return;}
+  if(ST_READ_ONLY){if(show===true)stGuardWrite();return false;}
+  clearTimeout(dirtyTimer);dirtyTimer=null;
   try{
     mirrorRowOutputs();
     localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
-    const chip=document.getElementById("save-status");
-    chip.textContent=show?"Saved ✓":"Auto-saved";chip.className="status-chip saved";
-    setTimeout(()=>{chip.textContent="Ready";chip.className="status-chip";},1800);
-  }catch(e){toast("Could not save. Please download a snapshot.");}
+  }catch(e){
+    if(show===false)toast("Could not save. Please download a snapshot.");else if(show===true)stSay(ST_FAIL);
+    if(show!=='w')pyChip('fail');
+    return false;
+  }
+  if(show===true)pyWait(null,null,ST_FAIL,'Saved ✓');
+  else if(show===false)pyAuto();
+  return true;
 }
-function queueSave(){if(ST_READ_ONLY)return;clearTimeout(dirtyTimer);dirtyTimer=setTimeout(()=>saveState(false),450);}
+function queueSave(){if(ST_READ_ONLY)return;clearTimeout(dirtyTimer);pyChip('saving');dirtyTimer=setTimeout(function(){dirtyTimer=null;saveState(false);},450);}
 
 // ══ CALCULATIONS ══
 /* S10-F06: attendance counts live between 0 and the days of the month. Stored values outside that range are
@@ -1254,6 +1369,9 @@ function switchTab(tab){
   renderActiveTab();
 }
 function renderActiveTab(){
+  try{renderActiveTabNow();}finally{stRelock();}   /* Fix 2: rows drawn while a save waits stay locked */
+}
+function renderActiveTabNow(){
   if(activeTab==="att"){renderAttendance();renderAttSummary();renderValidation();renderAttFeedPanel();renderLeaveReconPanel();}
   else if(activeTab==="master"){renderMaster();}
   else if(activeTab==="adv"){renderAdvances();}
@@ -1308,6 +1426,7 @@ function renderAttendance(){
   body.querySelectorAll("input,select,textarea").forEach(el=>{el.addEventListener("input",handleAttInput);el.addEventListener("change",handleAttInput);});
 }
 function handleAttInput(e){
+  if(ST_BUSY>0){renderAttendance();stRelock();stBusy();return;}   /* Fix 2: an explicit save is waiting */
   if(ST_READ_ONLY){renderAttendance();stGuardWrite();return;}
   if(isCurLocked()){renderAttendance();lockGuard();return;}
   const el=e.target;const i=Number(el.dataset.row);const field=el.dataset.field;
@@ -1381,7 +1500,7 @@ function gmRows(){return state.rows.filter(r=>r.firm==="GM");}
 // snapshots by key so locked months are untouched. Predicate active!==false keeps legacy undefined rows paid.
 function activeGmRows(){return gmRows().filter(r=>r.active!==false);}
 function gmGlobalIdx(li){let count=-1;for(let i=0;i<state.rows.length;i++){if(state.rows[i].firm==="GM"){count++;if(count===li)return i;}}return -1;}
-function addGMEmployee(){if(stGuardWrite())return;if(lockGuard())return;state.rows.push(normalizeRow({id:++state.nextId,firm:"GM",name:"",empId:"",gross:0,salaryType:"S",gender:"M",advance:0}));renderGM();updateBadges();queueSave();}
+function addGMEmployee(){if(stBusy())return;if(stGuardWrite())return;if(lockGuard())return;state.rows.push(normalizeRow({id:++state.nextId,firm:"GM",name:"",empId:"",gross:0,salaryType:"S",gender:"M",advance:0}));renderGM();updateBadges();pyCommit();}
 // PERF: per-render cache of each GM row's computed values, so footer totals and
 // summary cards reuse ONE compute pass instead of re-mapping calcGM/gmComputed
 // 2–3× per keystroke. Keyed by global row index. Entry shape: {gi,row,c}.
@@ -1447,6 +1566,7 @@ function renderGM(){
   if(h1)h1.textContent=rows.length;if(h2)h2.textContent="₹"+fmtMoney(t.net,0);if(h3)h3.textContent="₹"+fmtMoney(t.ctc,0);
 }
 function handleGMInput(e){
+  if(ST_BUSY>0){renderGM();stRelock();stBusy();return;}   /* Fix 2: an explicit save is waiting */
   // READ-ONLY-PAST: discard the keystroke and warn (no in-memory mutation either).
   if(ST_READ_ONLY){renderGM();stGuardWrite();return;}
   // Locked pay-runs may not be edited — re-render to discard the keystroke and warn.
@@ -1624,6 +1744,7 @@ function payrollWaLink(url,scopeId,purposeId){
   toast("Controlled WhatsApp is available only inside Saagar Control Centre.");
 }
 function handleMasterInput(e){
+  if(ST_BUSY>0){renderMaster();stRelock();stBusy();return;}   /* Fix 2: an explicit save is waiting */
   if(ST_READ_ONLY){renderMaster();stGuardWrite();return;}
   if(isCurLocked()){renderMaster();lockGuard();return;}
   const el=e.target;const i=Number(el.dataset.row);const field=el.dataset.field;
@@ -1639,16 +1760,17 @@ function handleMasterInput(e){
   updateBadges();queueSave();
 }
 function addMasterEmployee(){
+  if(stBusy())return;
   if(stGuardWrite())return;
   if(lockGuard())return;
   state.rows.push(normalizeRow({id:++state.nextId,firm:"GM",name:"",empId:"",gross:0,salaryType:"S",gender:"M",pfApplicable:true,esicApplicable:true,advance:0}));
-  renderMaster();updateBadges();queueSave();
+  renderMaster();updateBadges();pyCommit();
 }
 
 // ══ EMPLOYEE MGMT ══
-function addEmployee(){if(stGuardWrite())return;if(lockGuard())return;state.rows.push(normalizeRow({id:++state.nextId}));renderAttendance();renderAttSummary();updateBadges();queueSave();}
-function dupLastRow(){if(stGuardWrite())return;if(lockGuard())return;const last=state.rows[state.rows.length-1]||{};state.rows.push(normalizeRow({...last,id:++state.nextId,name:"",absent:0,halfDay:0,late:0,noThumb:0,leavesApplied:0,remarks:"",signature:""}));renderAttendance();renderAttSummary();updateBadges();queueSave();}
-function delRow(gi){if(stGuardWrite())return;if(lockGuard())return;const row=state.rows[gi];const lbl=row&&(row.name||row.empId||row.firm)||"this row";if(!confirm(`Delete ${lbl}?`))return;state.rows.splice(gi,1);renderActiveTab();updateBadges();queueSave();}
+function addEmployee(){if(stBusy())return;if(stGuardWrite())return;if(lockGuard())return;state.rows.push(normalizeRow({id:++state.nextId}));renderAttendance();renderAttSummary();updateBadges();pyCommit();}
+function dupLastRow(){if(stBusy())return;if(stGuardWrite())return;if(lockGuard())return;const last=state.rows[state.rows.length-1]||{};state.rows.push(normalizeRow({...last,id:++state.nextId,name:"",absent:0,halfDay:0,late:0,noThumb:0,leavesApplied:0,remarks:"",signature:""}));renderAttendance();renderAttSummary();updateBadges();pyCommit();}
+function delRow(gi){if(stBusy())return;if(stGuardWrite())return;if(lockGuard())return;const row=state.rows[gi];const lbl=row&&(row.name||row.empId||row.firm)||"this row";if(!confirm(`Delete ${lbl}?`))return;state.rows.splice(gi,1);renderActiveTab();updateBadges();pyCommit(null,null,ST_FAIL_CHG);}
 function recalcAll(){renderActiveTab();}
 
 // ══ HEADERS & BADGES ══
@@ -1680,6 +1802,7 @@ function bindMeta(){
     const key=el.dataset.meta;el.value=state.meta[key]??"";
     const handler=()=>{
       // READ-ONLY-PAST: revert the control to the stored value and abort (no persist).
+      if(ST_BUSY>0){el.value=state.meta[key]??"";stBusy();return;}   /* Fix 2: an explicit save is waiting */
       if(ST_READ_ONLY){el.value=state.meta[key]??"";stGuardWrite();return;}
       state.meta[key]=(el.type==="number"&&key!=="totalDaysOverride")?safeN(el.value):el.value;
       state=normalizeState(state);refreshAllAttRows();renderAttSummary();renderValidation();updateHeaders();updateBadges();
@@ -1708,12 +1831,15 @@ function downloadJSON(){
   appSaveBlob(blob,`PayrollSuite_${state.meta.month}_${state.meta.year}.json`,{exportId:'payroll-state-json',scopeId:'payroll-full-state',scopeLabel:'payroll full-state backup',rowCount:state.rows.length,purposeId:'business-continuity'});
 }
 function importJSON(event){
+  if(stBusy()){event.target.value="";return;}
   if(stGuardWrite()){event.target.value="";return;}
   const file=event.target.files[0];if(!file)return;
   const reader=new FileReader();
   reader.onload=()=>{
-    try{const imp=JSON.parse(reader.result);if(!imp.meta||!Array.isArray(imp.rows))throw new Error("Invalid");state=normalizeState(imp);bindMeta();renderAttendance();renderAttSummary();renderValidation();updateBadges();updateHeaders();saveState(true);}
-    catch(e){toast("Invalid JSON file.");}
+    if(stBusy())return;   /* Fix 2: another save started while the file was read */
+    try{const imp=JSON.parse(reader.result);if(!imp.meta||!Array.isArray(imp.rows))throw new Error("Invalid");state=normalizeState(imp);bindMeta();renderAttendance();renderAttSummary();renderValidation();updateBadges();updateHeaders();}
+    catch(e){toast("Invalid JSON file.");return;}
+    pyCommit(null,null,ST_FAIL,"Saved ✓");
   };
   reader.readAsText(file);event.target.value="";
 }
@@ -1743,18 +1869,20 @@ function payrollRecoverySnapshot(title){
   }catch(e){return{ok:false};}
 }
 async function resetAll(){
+  if(stBusy())return;
   if(stGuardWrite())return;
   const lockedKeys=Object.keys(state.runs||{}).filter(k=>isLocked(k));
   const nAdv=(state.advances||[]).length;
   if(!confirm("Reset ALL payroll data?\n• "+state.rows.length+" employee row(s)\n• "+nAdv+" advance voucher(s)\n• "+lockedKeys.length+" locked pay-run(s)\n\nA recovery copy is saved first. The Owner PIN is required."))return;
   if(lockedKeys.length&&!confirm("FINAL WARNING: "+lockedKeys.length+" LOCKED pay-run(s) and their frozen salary figures will be erased from Payroll.\nThey can be brought back only with Settings > Reset a single module > Undo last reset.\nContinue?"))return;
   if(!await stReauth("Reset ALL payroll data ("+lockedKeys.length+" locked pay-run(s), "+nAdv+" advance voucher(s))"))return;
+  if(stBusy())return;
   if(!payrollRecoverySnapshot("Payroll").ok){toast("Reset cancelled: a recovery copy could not be saved, so nothing was deleted.");return;}
   localStorage.removeItem(STORAGE_KEY);state=normalizeState(defaultState());
   bindMeta();renderAttendance();renderAttSummary();renderValidation();updateBadges();updateHeaders();
   const gb=document.getElementById("gm-body");if(gb)gb.innerHTML="";
-  const mb=document.getElementById("ms-body");if(mb)mb.innerHTML="";saveState(true);
-  toast("Payroll reset. To bring it back: Settings > Reset a single module > Undo last reset.");
+  const mb=document.getElementById("ms-body");if(mb)mb.innerHTML="";
+  pyCommit(function(){toast("Payroll reset. To bring it back: Settings > Reset a single module > Undo last reset.");},null,ST_FAIL_CHG);
 }
 
 // ══ MODAL ══
@@ -2122,9 +2250,13 @@ function renderAdvances(){
     </td></tr>`;}).join("");
 }
 function createAdvance(){
+  if(stBusy())return;
   if(stGuardWrite())return;
   if(lockGuard())return;
   const sel=document.getElementById("advEmp");
+  /* Fix 2: same form again after a failed save = save again (no second voucher), checked before the cap test counts it */
+  var advSig=["advEmp","advAmt","advEmi","advDate","advMode","advRef","advApprovedBy","advReason","advMonth","advYear"].map(function(id){var x=document.getElementById(id);return x?String(x.value):"";}).join("|");
+  if(__pyAdvPend&&__pyAdvPend.sig===advSig){var pv=(state.advances||[]).filter(function(a){return a.id===__pyAdvPend.id;})[0];if(pv){advDone(pv,advSig);return;}__pyAdvPend=null;}
   if(!sel.value){toast("Select an employee (add one in Employee Master first).");return;}
   const row=state.rows[Number(sel.value)];
   if(!row){toast("Employee not found. Refresh and try again.");return;}
@@ -2146,20 +2278,31 @@ function createAdvance(){
     deductYear:safeN(document.getElementById("advYear").value)||safeN(state.meta.year),
     createdAt:new Date().toISOString()});
   state.advances.push(v);state.advSeq=seq;
-  document.getElementById("advAmt").value="";document.getElementById("advReason").value="";
-  document.getElementById("advRef").value="";document.getElementById("advEmi").value="";
-  renderAdvances();updateBadges();queueSave();
-  const plan=v.emi>0?("₹"+fmtMoney(v.emi,0)+"/month (EMI) starting "+v.deductMonth+" "+v.deductYear+" until cleared"):("₹"+fmtMoney(v.amount,0)+" in full in "+v.deductMonth+" "+v.deductYear);
-  toast("Voucher "+v.voucherNo+" created.\nRecovery: "+plan+".");
+  renderAdvances();updateBadges();
+  advDone(v,advSig);
+}
+/* Fix 2: the voucher is in the list at once; the form reset and "Voucher … created." wait for the real save. */
+function advDone(v,advSig){
+  __pyAdvPend={seq:PY_SEQ,id:v.id,sig:advSig};
+  pyCommit(function(){
+    if(__pyAdvPend&&__pyAdvPend.id===v.id)__pyAdvPend=null;
+    document.getElementById("advAmt").value="";document.getElementById("advReason").value="";
+    document.getElementById("advRef").value="";document.getElementById("advEmi").value="";
+    var plan=v.emi>0?("₹"+fmtMoney(v.emi,0)+"/month (EMI) starting "+v.deductMonth+" "+v.deductYear+" until cleared"):("₹"+fmtMoney(v.amount,0)+" in full in "+v.deductMonth+" "+v.deductYear);
+    toast("Voucher "+v.voucherNo+" created.\nRecovery: "+plan+".");
+  });
 }
 async function delAdvance(id){
+  if(stBusy())return;
   if(stGuardWrite())return;
   if(lockGuard())return;
   const v=(state.advances||[]).find(a=>a.id===id);if(!v)return;
   if(!confirm("Delete voucher "+v.voucherNo+" ("+v.empName+", ₹"+fmtMoney(v.amount,0)+")?\nThe salary for "+v.deductMonth+" "+v.deductYear+" will recalculate."))return;
   if(!await stReauth('Delete advance voucher '+v.voucherNo))return;
+  if(stBusy())return;
   state.advances=state.advances.filter(a=>a.id!==id);
-  renderAdvances();updateBadges();queueSave();
+  if(__pyAdvPend&&__pyAdvPend.id===id)__pyAdvPend=null;
+  renderAdvances();updateBadges();pyCommit(null,null,ST_FAIL_CHG);
 }
 // buildAdvanceVoucher + advFile (html2canvas screenshot voucher) REMOVED — see advVoucherData + the
 // native-vector 'advanceVoucher' builder in saagar-report.js.
@@ -2421,20 +2564,34 @@ function renderFnfPreview(){
     :'Net payable: <span style="color:var(--green)">₹ '+slipINR(C.net)+'</span>';
 }
 async function fnfGenerate(){
+  if(stBusy())return;
   const gi=fnfSelectedGi();
   if(gi<0){toast("Select an employee first.");return;}
   const A=fnfCompose(gi);
   if(!A){toast("Select an employee first.");return;}
   if(!(A.c.totalDays>0)){toast("No computable salary for the current period (check total days / gross).");return;}
   if(!await stReauth('Issue a FULL & FINAL settlement — this cannot be undone'))return;
+  if(stBusy())return;
+  /* Fix 2: same employee and figures again after a failed save = save again and re-open the same record (no second F&F) */
+  var fnfSig=[gi,A.row.empId||"",A.row.name||"",A.net,A.totEarn,A.totRec,(document.getElementById("fnfLastDay")||{}).value||"",state.meta.month,state.meta.year].join("|");
+  if(__pyFnfPend&&__pyFnfPend.sig===fnfSig){var old=fnfList().filter(function(r){return r&&r.id===__pyFnfPend.id;})[0];if(old){fnfDone(old,fnfSig);return;}__pyFnfPend=null;}
   const rec={id:"FNF"+Date.now(),empId:A.row.empId||"",name:A.row.name||"",designation:A.row.designation||"",
     period:state.meta.month+" "+state.meta.year,lastDay:(document.getElementById("fnfLastDay")||{}).value||stRealToday(),
     earnings:A.earnings,recoveries:A.recoveries,totEarn:A.totEarn,totRec:A.totRec,net:A.net,
     netWords:(typeof slipWords==="function")?slipWords(Math.abs(A.net)):String(A.net),
     ref:"GM/FNF/"+safeN(state.meta.year)+"/"+String(A.row.empId||A.row.name||"X").replace(/[^A-Za-z0-9]/g,"").slice(0,8).toUpperCase(),
     generatedAt:new Date().toISOString(),generatedBy:String(state.meta.signatory||"Owner"),status:"final"};
-  fnfSave(rec);            // best-effort; the PDF still opens when read-only-past blocks the save
-  fnfOpenPdf(rec); renderFnfHistory();
+  if(!fnfSave(rec)){fnfOpenPdf(rec);renderFnfHistory();return;}   // best-effort; the PDF still opens when read-only-past blocks the save (nothing is claimed saved)
+  renderFnfHistory();
+  fnfDone(rec,fnfSig);
+}
+/* Fix 2: the record is written and listed at once; the PDF opens after the real save answers (also on a failure, after the failure text). */
+function fnfDone(rec,fnfSig){
+  __pyFnfPend={seq:PY_SEQ,id:rec.id,sig:fnfSig};
+  if(!stWill()){pyDurable(++PY_SEQ);fnfOpenPdf(rec);return;}
+  var seq=++PY_SEQ;
+  /* M1: the settlement PDF opens ONLY after the record is really saved. On a failure: the failure text, no PDF; Generate again (same figures) saves the same record again. */
+  stSaved(function(){pyDurable(seq);if(__pyFnfPend&&__pyFnfPend.id===rec.id)__pyFnfPend=null;fnfOpenPdf(rec);},null,PY_FNF_FAIL);
 }
 function fnfOpenPdf(rec){
   if(window.parent&&window.parent!==window){window.parent.postMessage({type:'ST_REPORT',reportType:'fnfSettlement',opts:{fnf:rec}},SaagarModuleRuntime.targetOrigin);return;}
@@ -2616,7 +2773,13 @@ function renderApproval(){
   const locked=st==="locked";
   g("apBtnReview").disabled=locked||cur>=2;
   g("apBtnApprove").disabled=locked||cur>=3;
-  g("apBtnLock").disabled=locked||errs.length>0;
+  /* Fix 2 (M2): a PIN-authorised lock whose save failed: the Lock button stays usable as "Save lock again".
+     It only writes the already-locked state again (lockRun -> lockDone); it cannot lock, unlock or change anything new. */
+  var lockRetry=!!(locked&&__pyLockPend&&__pyLockPend.k===k);
+  var lb=g("apBtnLock");
+  lb.disabled=lockRetry?false:(locked||errs.length>0);
+  if(lockRetry){if(lb.__pyLbl==null)lb.__pyLbl=lb.textContent;lb.textContent="💾 Save lock again";}
+  else if(lb.__pyLbl!=null){lb.textContent=lb.__pyLbl;lb.__pyLbl=null;}
   g("apBtnUnlock").disabled=!locked;
   g("apBtnClose").disabled=!locked;
   // table
@@ -2628,6 +2791,7 @@ function renderApproval(){
     <td style="text-align:right;font-weight:700;color:var(--green)">${fmtMoney(c.finalPay,0)}</td></tr>`;}).join(""):`<tr class="empty-row"><td colspan="7">No Saagar Traders employees.</td></tr>`;
 }
 function setRunStatus(status){
+  if(stBusy())return;
   if(stGuardWrite())return;
   const k=curKey(),run=ensureRun(k);
   if(run.status==="locked"){toast("Pay-run is locked. Unlock first.");return;}
@@ -2635,11 +2799,13 @@ function setRunStatus(status){
   run.preparedBy=document.getElementById("apPrepared").value||run.preparedBy||"";
   run.checkedBy=document.getElementById("apChecked").value||run.checkedBy||"";
   run.approvedBy=document.getElementById("apApproved").value||run.approvedBy||"";
-  renderApproval();updateBadges();queueSave();
+  renderApproval();updateBadges();pyCommit();
 }
 async function lockRun(){
+  if(stBusy())return;
   if(stGuardWrite())return;
   const k=curKey(),run=ensureRun(k);
+  if(run.status==="locked"&&__pyLockPend&&__pyLockPend.k===k){lockDone(k,state.meta.month,safeN(state.meta.year));return;}   /* Fix 2: locked but not saved yet: save again */
   if(run.status==="locked"){toast("Already locked.");return;}
   const errs=runBlockingErrors();
   if(errs.length){toast(errs.length+" blocking error(s) must be fixed before locking:\n- "+errs.slice(0,6).map(e=>e.name+": "+(e.issues[0]&&e.issues[0].t||"error")).join("\n- "));return;}
@@ -2647,6 +2813,7 @@ async function lockRun(){
   if(!approver){toast("Enter the Approved By (Owner) name before locking.");return;}
   if(!confirm("Lock the pay-run for "+state.meta.month+" "+state.meta.year+"?\nAfter locking, figures are frozen and advance recoveries are recorded. You can Unlock for corrections.")) return;
   if(!await stReauth('Lock the pay-run for '+state.meta.month+' '+state.meta.year))return;
+  if(stBusy())return;
   const cm=state.meta.month, cy=safeN(state.meta.year);
   const snapshot={}, advRecovered={};
   activeGmRows().forEach(row=>{ snapshot[empKeyOf(row)]=calcGM(row); });   // Wave4: retired employees excluded from the frozen run
@@ -2667,20 +2834,30 @@ async function lockRun(){
     lockedAt:new Date().toISOString(),
     formulaVersion:(state.meta.run&&state.meta.run.formulaVersion)||"4.0",
     snapshot, advRecovered, statTotals};
-  renderApproval();updateBadges();updateHeaders();queueSave();
-  toast("Pay-run LOCKED for "+cm+" "+cy+". Figures are now frozen. Statutory totals saved for the Month-end pack.");
+  renderApproval();updateBadges();updateHeaders();
+  lockDone(k,cm,cy);
+}
+/* Fix 2: "Pay-run LOCKED … saved" only after the real save answered true. */
+function lockDone(k,cm,cy){
+  __pyLockPend={seq:PY_SEQ,k:k};
+  pyCommit(function(){if(__pyLockPend&&__pyLockPend.k===k)__pyLockPend=null;renderApproval();toast("Pay-run LOCKED for "+cm+" "+cy+". Figures are now frozen. Statutory totals saved for the Month-end pack.");},
+    function(){renderApproval();},PY_LOCK_FAIL);
 }
 async function unlockRun(){
+  if(stBusy())return;
   if(stGuardWrite())return;
   const k=curKey(),run=getRun(k);
   if(!run||run.status!=="locked"){toast("This pay-run is not locked.");return;}
   if(!confirm("Unlock "+state.meta.month+" "+state.meta.year+"?\nThe salary snapshot and recorded advance recoveries for THIS month will be cleared and figures will recompute live."))return;
   if(!await stReauth('Unlock the pay-run and DISCARD the frozen snapshot'))return;
+  if(stBusy())return;
+  if(__pyLockPend&&__pyLockPend.k===k)__pyLockPend=null;
   state.runs[k]={status:"approved",preparedBy:run.preparedBy,checkedBy:run.checkedBy,approvedBy:run.approvedBy};
   // statTotals intentionally dropped with the snapshot — a stale statutory sheet must never outlive an unlock (P1-48).
-  renderApproval();updateBadges();updateHeaders();queueSave();
+  renderApproval();updateBadges();updateHeaders();pyCommit();
 }
 async function closeMonth(){
+  if(stBusy())return;
   if(stGuardWrite())return;
   const k=curKey(),run=getRun(k);
   if(!run||run.status!=="locked"){toast("Lock the current pay-run before closing the month.");return;}
@@ -2698,12 +2875,13 @@ async function closeMonth(){
   const carry=(state.advances||[]).filter(v=>advOutstanding(v)>0).length;
   if(!confirm("Close "+state.meta.month+" "+state.meta.year+" and move to "+nm+" "+ny+"?\n• Employee Master is kept\n• Attendance is reset to zero\n• "+carry+" advance(s) with outstanding balance carry forward"))return;
   if(!await stReauth('Close '+state.meta.month+' '+state.meta.year+' and reset attendance'))return;
+  if(stBusy())return;
   state.rows.forEach(r=>{r.absent=0;r.halfDay=0;r.late=0;r.noThumb=0;r.leavesApplied=0;r.remarks="";r.signature="";});
   state.meta.month=nm;state.meta.year=ny;
   ensureRun(curKey()).status="draft";
-  bindMeta();renderAttendance();renderAttSummary();renderValidation();updateBadges();updateHeaders();queueSave();
-  toast("Month closed. Now working on "+nm+" "+ny+". Enter fresh attendance.");
-  switchTab("att");
+  bindMeta();renderAttendance();renderAttSummary();renderValidation();updateBadges();updateHeaders();
+  switchTab("att");   /* the screen shows the new month at once; only the message waits for the real save */
+  pyCommit(function(){toast("Month closed. Now working on "+nm+" "+ny+". Enter fresh attendance.");});
 }
 
 // ════════════════ REPORTS ════════════════
@@ -2814,6 +2992,7 @@ function settingsProblems(R){
   return out;
 }
 function saveSettings(){
+  if(stBusy())return;
   if(stGuardWrite())return;
   const g=id=>document.getElementById(id),n=id=>{const t=String(g(id).value==null?"":g(id).value).trim();return t===""?NaN:Number(t);};
   const next={
@@ -2828,15 +3007,16 @@ function saveSettings(){
   state.meta.signatory=g("setSignatory").value||"";
   state.meta.firmAddr=g("setFirmAddr").value||"";
   state.meta.firmContact=g("setFirmContact").value||"";
-  updateBadges();updateHeaders();queueSave();
-  toast("Settings saved. Non-locked pay-runs will use the new figures.");
+  updateBadges();updateHeaders();
+  pyCommit(function(){toast("Settings saved. Non-locked pay-runs will use the new figures.");});
 }
 function resetSettingsDefaults(){
+  if(stBusy())return;
   if(stGuardWrite())return;
   if(!confirm("Restore the built-in default statutory figures?"))return;
   const d=JSON.parse(document.getElementById("app-data").textContent);
   state.meta.rules=JSON.parse(JSON.stringify(d.meta.rules));
-  renderSettings();queueSave();
+  renderSettings();pyCommit(null,null,ST_FAIL_CHG);
 }
 
 // ══ W2-1: ATTENDANCE IMPORT FROM THE DSR/LEAVE FEED ══
@@ -2949,7 +3129,8 @@ function attFeedDiff(){
 }
 // Single write path — every import funnels through here. DRAFT runs only; the caller
 // has already shown the diff and obtained explicit confirmation.
-function applyAttFeedRows(idxs){
+function applyAttFeedRows(idxs,onSaved){   /* onSaved (optional): runs only after the real save answered true */
+  if(stBusy())return false;
   if(stGuardWrite())return false;
   if(isCurLocked()){lockGuard();return false;}
   const st=runStatus(curKey());
@@ -2965,8 +3146,7 @@ function applyAttFeedRows(idxs){
   state.meta.attImport={at:new Date().toISOString(),month:d.fk,applied:n,feedGeneratedAt:d.generatedAt,source:ATT_FEED_KEY};
   renderAttendance();renderAttSummary();renderValidation();renderAttFeedPanel();renderLeaveReconPanel();updateBadges();
   if(activeTab==="gm")renderGM();
-  queueSave();
-  toast("Imported attendance for "+n+" employee(s) from the DSR/Leave feed. Review, then continue as usual.");
+  pyCommit(function(){toast("Imported attendance for "+n+" employee(s) from the DSR/Leave feed. Review, then continue as usual.");stRun(onSaved);});
   return true;
 }
 // One-tap per-row prefill (panel) — confirm() shows the exact old → new diff first.
@@ -3101,7 +3281,7 @@ function applyAttImportSel(){
   const sels=[...document.querySelectorAll("#att-import-body .attimp-sel:checked")].map(el=>Number(el.dataset.i));
   if(!sels.length){toast("Tick at least one employee to import.");return;}
   if(!confirm("Apply feed attendance to "+sels.length+" employee row(s)?\nOnly Absent, Half Day and Leaves are overwritten (draft run only)."))return;
-  if(applyAttFeedRows(sels))closeAttImport();
+  applyAttFeedRows(sels,closeAttImport);   /* Fix 2 (L3): the window closes only after the real save; on a failure it stays open and Apply retries */
 }
 
 function init(){
