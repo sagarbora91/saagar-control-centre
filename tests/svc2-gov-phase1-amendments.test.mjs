@@ -75,14 +75,20 @@ const ROWS = [
   // Storage fixes 1 and 2 (approval record STORAGE-FIX2-GUARD-EDITS-OWNER-APPROVAL-2026-12-22.json): the read-stall limit, and the save-helper exception in two ETP tests
   { rows: 'A-20', allAdded: true, file: 'tests/native-storage-large-record-upgrade.test.mjs', removed: [/^  assert\.match\(core, \/NATIVE_READ_STALL_TIMEOUT_MS = 15000\/\);$/], maxRemoved: 1, maxAdded: 1,
     added: [/^  assert\.match\(core, \/NATIVE_READ_STALL_TIMEOUT_MS = 45000\/\);$/] },
-  { rows: 'A-21', allAdded: true, file: 'tests/etp-module-import-ui.test.mjs', removed: [new RegExp('^' + lit('  assert.doesNotMatch(html, ' + ETP_BAN_HTML) + '$')], maxRemoved: 1, maxAdded: 4,
+  { rows: 'A-21, A-24', allAdded: true, file: 'tests/etp-module-import-ui.test.mjs', removed: [new RegExp('^' + lit(String.raw`  assert.ok((html.match(/resetImportFiles\(\);/g) || []).length >= 2);`) + '$'), new RegExp('^' + lit('  assert.doesNotMatch(html, ' + ETP_BAN_HTML) + '$')], maxRemoved: 2, maxAdded: 7,
     added: [new RegExp('^' + lit("  const SAVE_HELPER = '" + SAVE_HELPER + "';") + '$'),
       new RegExp('^' + lit("  assert.equal(html.split(SAVE_HELPER).length, 2, 'the save helper line occurs exactly once');") + '$'),
-      new RegExp('^' + lit("  assert.doesNotMatch(html.replace(SAVE_HELPER, ''), " + ETP_BAN_HTML) + '$')] },
+      new RegExp('^' + lit("  assert.doesNotMatch(html.replace(SAVE_HELPER, ''), " + ETP_BAN_HTML) + '$'),
+      new RegExp('^' + lit(String.raw`  assert.match(html, /stSaved\(function \(\) \{ resetImportFiles\(\); setBusy\(false\); setNotice\(okText, 'success'\); \}, null, ST_RETRY\);/);`) + '$'),
+      new RegExp('^' + lit(String.raw`  assert.equal((html.match(/await waitForSave\(/g) || []).length, 2, 'both success paths go through the one save wait');`) + '$')] },
   { rows: 'A-22', allAdded: true, file: 'tests/etp-module-shell.test.mjs', removed: [new RegExp('^' + lit('  assert.doesNotMatch(etp, ' + ETP_BAN_ETP) + '$')], maxRemoved: 1, maxAdded: 4,
     added: [new RegExp('^' + lit("  const SAVE_HELPER = '" + SAVE_HELPER + "';") + '$'),
       new RegExp('^' + lit("  assert.equal(etp.split(SAVE_HELPER).length, 2, 'the save helper line occurs exactly once');") + '$'),
       new RegExp('^' + lit("  assert.doesNotMatch(etp.replace(SAVE_HELPER, ''), " + ETP_BAN_ETP) + '$')] },
+  // approval record STORAGE-FIX2-SOURCE-CHECKS-OWNER-APPROVAL-2026-12-22.json: the same exception in the third ETP test (A-23), and the ETP reset check (A-24, above)
+  { rows: 'A-23', allAdded: true, file: 'tests/phase6h1-etp-analytics-presentation.test.mjs', removed: [new RegExp('^' + lit(String.raw`test('analytics remains behind the governed read facade with no iframe native/raw access',()=>{assert.match(gateway,/Object\.defineProperty\(readFacade, 'loadAnalytics'/);assert.match(gateway,/analyticsApi\.build/);assert.doesNotMatch(html,/SaagarEtp(?:NativeStore|VerifiedReader)|readFacts\s*\(|Capacitor\.Plugins|window\.parent|parent\.postMessage/);});`) + '$')], maxRemoved: 1, maxAdded: 2,
+    added: [new RegExp('^' + lit(String.raw`const SAVE_HELPER='function stStore() { try { var p = window.parent && window.parent !== window ? window.parent.SaagarStore : null; return p || null; } catch (e) { return null; } }'; // Fix 2: this one shared line may read the parent store; the ban below holds for everything else`) + '$'),
+      new RegExp('^' + lit(String.raw`test('analytics remains behind the governed read facade with no iframe native/raw access',()=>{assert.match(gateway,/Object\.defineProperty\(readFacade, 'loadAnalytics'/);assert.match(gateway,/analyticsApi\.build/);assert.equal(html.split(SAVE_HELPER).length,2);assert.doesNotMatch(html.replace(SAVE_HELPER,''),/SaagarEtp(?:NativeStore|VerifiedReader)|readFacts\s*\(|Capacitor\.Plugins|window\.parent|parent\.postMessage/);});`) + '$')] },
   { rows: 'A-14', file: 'tests/fix-s02-reports-role.test.mjs', removed: [/assert\.equal\(listed\.length, 25 \+ svc\.length\);/], maxRemoved: 1, maxAdded: 3, added: [allOf(['const svc2 = ['].concat(TEN)), /^\s*assert\.equal\(listed\.length, 25 \+ svc\.length \+ svc2\.length\);\s*$/] }
 ];
 
@@ -100,10 +106,10 @@ function diffLines(oldText, newText) {
 const baseText = (rel) => git(['show', BASE + ':' + rel]);
 const nowText = (rel) => fs.readFileSync(path.join(REPO, rel), 'utf8');
 
-test('T15.1 the table names the fifteen files of the approved rows (A-1 to A-15 of wave 2, A-16 and A-17 of wave 3, A-20 to A-22 of the storage fixes; A-18 is the register), each exists at the wave start and now', { skip: SKIP }, () => {
-  assert.equal(ROWS.length, 15);
+test('T15.1 the table names the sixteen files of the approved rows (A-1 to A-15 of wave 2, A-16 and A-17 of wave 3, A-20 to A-24 of the storage fixes; A-18 is the register), each exists at the wave start and now', { skip: SKIP }, () => {
+  assert.equal(ROWS.length, 16);
   const rows = ROWS.flatMap((r) => r.rows.split(', '));
-  assert.deepEqual(rows.sort(), ['A-1', 'A-10', 'A-11', 'A-12', 'A-13', 'A-14', 'A-15', 'A-16', 'A-17', 'A-2', 'A-20', 'A-21', 'A-22', 'A-3', 'A-4', 'A-5', 'A-6', 'A-7', 'A-8', 'A-9']);
+  assert.deepEqual(rows.sort(), ['A-1', 'A-10', 'A-11', 'A-12', 'A-13', 'A-14', 'A-15', 'A-16', 'A-17', 'A-2', 'A-20', 'A-21', 'A-22', 'A-23', 'A-24', 'A-3', 'A-4', 'A-5', 'A-6', 'A-7', 'A-8', 'A-9']);
   for (const r of ROWS) {
     assert.ok(baseText(r.file).length > 100, r.file + ' at the wave start');
     assert.ok(fs.existsSync(path.join(REPO, r.file)), r.file + ' now');

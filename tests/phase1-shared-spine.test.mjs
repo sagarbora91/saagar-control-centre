@@ -114,7 +114,16 @@ test('Phase 1 audit exit closes owned authority gates and records exact capabili
   ]);
   const byId = result => Object.fromEntries(result.checks.map(check => [check.id, check]));
   const a2Checks = byId(a2);
-  for (const id of ['A2-01', 'A2-03', 'A2-04', 'A2-05']) assert.equal(a2Checks[id].result, 'pass', id);
+  for (const id of ['A2-03', 'A2-04', 'A2-05']) assert.equal(a2Checks[id].result, 'pass', id);
+  /* A2-01 (no function body repeated in three or more files) has one owner-approved exception, STORAGE-FIX2-SOURCE-CHECKS-OWNER-APPROVAL-2026-12-22.json:
+     the six bodies of the Fix 2 save helper that every module page carries. Exactly these texts, only in module pages; any other repeat fails. */
+  const SAVE_HELPER_BODIES = [
+    '2c631c6b13644884be790c0b699212ff39adc1849ce481d3698b172e6970435f', '406505fdfbfc58729d11afc1b014090cc1688b3e18569d6502d0605d883d429b',
+    '4f7b4ef36ad9601b1e9551deee3ffe9ba3f4ed8fb4647dfe2bc3ef64b289e613', '6ebac3670c274fb91d753ba92e78135205a3c7c402b2af5e829fd46df0aa996b',
+    'c4b53ac14e68b777681c5e001c4c470cd3aa59d5ec0cf19482afa2cb078be897', 'dc1054271e3da683766ef91181fb6a14904e246eba09c20dc5e1b6cad291f198'];
+  assert.deepEqual([...new Set(a2Checks['A2-01'].evidence.map(item => item.groupSha256))].sort(), SAVE_HELPER_BODIES, 'A2-01');
+  assert.equal(a2Checks['A2-01'].metric.duplicateGroups, SAVE_HELPER_BODIES.length, 'A2-01');
+  assert.ok(a2Checks['A2-01'].evidence.every(item => /^www\/modules\/[a-z_]+\/index\.html$/.test(item.path)), 'A2-01');
   assert.ok(a2Checks['A2-02'].metric.nearCopyGroups < 42);
   assert.ok(a2Checks['A2-02'].metric.similarityEdges < 1997);
   const capability = byId(a3)['A3-02'];

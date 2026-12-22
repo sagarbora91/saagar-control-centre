@@ -39,7 +39,9 @@ test('terminal success releases selected workbooks and coverage state', () => {
   assert.match(html, /state\.files\[id\] = \[\]/);
   assert.match(html, /input\.value = ''/);
   assert.match(html, /etpCoverageConfirmed'\)\.checked = false/);
-  assert.ok((html.match(/resetImportFiles\(\);/g) || []).length >= 2);
+  // Fix 2: the reset sits in the success step of waitForSave, which both success paths call
+  assert.match(html, /stSaved\(function \(\) \{ resetImportFiles\(\); setBusy\(false\); setNotice\(okText, 'success'\); \}, null, ST_RETRY\);/);
+  assert.equal((html.match(/await waitForSave\(/g) || []).length, 2, 'both success paths go through the one save wait');
   assert.match(html, /Selected workbook bytes are used only for validation and are released after a terminal success/);
 });
 

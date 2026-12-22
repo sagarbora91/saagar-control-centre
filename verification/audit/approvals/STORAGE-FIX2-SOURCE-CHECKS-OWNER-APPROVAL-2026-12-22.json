@@ -1,0 +1,23 @@
+{
+  "format": "SAAGAR_EXTERNAL_GATE_APPROVAL",
+  "schemaVersion": 1,
+  "gateId": "STORAGE-FIX2-SOURCE-CHECKS",
+  "decision": "owner approves three narrow test edits for source checks left failing by Fix 2, with a commit and push to the working branch once they pass",
+  "state": "approved-by-owner-in-chat",
+  "reviewer": {
+    "displayName": "Sagar",
+    "role": "Owner/Admin"
+  },
+  "receivedAt": "2026-12-22",
+  "approvalEvidence": "owner words in chat, 2026-12-22: \"Yes Fix 2 left three code checks failing\", in answer to \"Do you approve these three narrow test edits, with a commit and push to the working branch once they pass?\"",
+  "scope": {
+    "edit1": "tests/phase1-shared-spine.test.mjs: audit check A2-01 may list exactly the six bodies of the Fix 2 save helper, only in module pages",
+    "edit2": "tests/phase6h1-etp-analytics-presentation.test.mjs: the one exact save-helper line is exempt from the window.parent ban; the ban text is unchanged",
+    "edit3": "tests/etp-module-import-ui.test.mjs: the reset check expects the one shared reset in the success step of waitForSave, called by both success paths",
+    "register": "tests/svc2-gov-phase1-amendments.test.mjs: rows A-23 and A-24"
+  },
+  "recordedBy": "Claude Code agent. This is a transcription of a chat decision, not a signed attestation, and carries no GitHub identity or package hash.",
+  "signature": null,
+  "githubIdentity": null,
+  "packageHash": null
+}
