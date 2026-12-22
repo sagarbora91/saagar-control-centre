@@ -23,7 +23,7 @@
       "visible-action": 496
     },
     "conflicts": 0,
-    "inventorySha256": "269d26cadc8073197876216616d795768ca9ca8568cd79f706c9753e979e5f95"
+    "inventorySha256": "2b0aaa4a8dfd18c9569bc3317d7a43ffc4ccbccbd021dd83894edcf7f055569b"
   },
   "deltas": [
     {
@@ -7889,15 +7889,15 @@
       "current": {
         "category": "failure-posture",
         "outcome": {
-          "catchBlocks": 39,
-          "explicitFallbackSites": 58,
+          "catchBlocks": 40,
+          "explicitFallbackSites": 62,
           "swallowedCatchBlocks": 22,
           "throwSites": 6,
-          "userVisibleErrorSites": 202
+          "userVisibleErrorSites": 203
         },
         "surface": "expense"
       },
-      "currentOutcomeSha256": "661b17d2a836eca625575d0d29dce109e79181441f6b27c709f89c9c4b920e30",
+      "currentOutcomeSha256": "738aa47975379198b3d25ec68bf90100fb7bab78dfbdf5a63144e8f9b232407d",
       "ownerApproval": "pending",
       "reason": "Catch, throw, visible-error or fallback sites moved as logic was extracted across module and shared-script boundaries.",
       "reviewClass": "failure-posture-source-boundary-change"

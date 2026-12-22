@@ -932,6 +932,10 @@ function orgStores(){
   return [{code:'WLMHW',name:'Titan World'},{code:'HEMW',name:'Helios'}];
 }
 function storeName(code){ var s=orgStores().find(function(x){return x.code===code;}); return s?s.name:(code||'Unassigned'); }
+/* every choice carries its stored value: app-i18n translates the text of an option, and without a value the page would read the Hindi or Marathi word */
+function exOpt(v,sel){ return '<option value="'+esc(v)+'"'+(sel?' selected':'')+'>'+esc(v)+'</option>'; }
+/* a stored value that is not in the list (an old translated word, an unknown one) is offered first and selected, so an edit never swaps it for the first choice */
+function exOptKept(list,v){ return !v||list.indexOf(v)>=0?'':'<option value="'+esc(v)+'" selected>'+esc(v)+' (as saved)</option>'; }
 function storeOpts(sel){ return '<option value="">— Unassigned —</option>'+orgStores().map(function(s){return '<option value="'+esc(s.code)+'"'+(s.code===sel?' selected':'')+'>'+esc(s.name)+'</option>';}).join(''); }
 /* per-day per-store compute (additive sibling; computeDay is untouched).
    store==null → whole business (same set as computeDay). store!=null → only rows
@@ -956,6 +960,74 @@ function computeDayStore(date,store){
   return {date:date,store:store,rows:rows,opening:opening,cashIn:cashIn,cashOut:cashOut,
           bankIn:bankIn,bankOut:bankOut,incTot:incTot,expTot:expTot,
           net:incTot-expTot,expectedClosing:expectedClosing,prevClosed:prevClosed};
+}
+
+/* ═══════════════ BACKGROUND REDRAW KEEPS THE LIVE FORM ═══════════════
+   A 'storage' event (any save or sync in the app) redraws the open tab. A field the user has changed, or is in now, must survive that:
+   the live field stays in the page (so its text, chosen photo, focus and cursor stay) and everything around it is replaced by the fresh
+   markup, so lists and totals stay current. Only __stRender() and exCounted() (a digit typed in a cash count box) turn this on; every other redraw replaces the whole tab as before.
+   A field that the fresh markup leaves out or disables (past view, locked day, lower role) is NOT kept. */
+var __exBg=false;
+function exPaint(id,html){
+  var box=document.getElementById(id), done=false;
+  if(__exBg){ try{ done=exPaintAround(box,html); }catch(e){ done=false; } }
+  if(!done) box.innerHTML=html;
+}
+function exFieldKey(el){ return el.id||el.getAttribute('data-k')||el.getAttribute('onchange')||el.getAttribute('oninput')||''; }
+function exOptKey(o){ var t=o.firstChild, s=t&&t.__saagarI18nState; return o.getAttribute('value')!==null?o.getAttribute('value'):(s?s.en:o.text); }   /* the option as the page wrote it, also when app-i18n translated its text */
+function exOptList(sel){ return Array.prototype.map.call(sel.options,function(o){ var t=o.firstChild, s=t&&t.__saagarI18nState; return exOptKey(o)+'\n'+(s?s.en:o.text); }).join('\n\n'); }
+function exChanged(el){   /* differs from what the page last drew */
+  if(el.type==='file') return !!(el.files&&el.files.length);
+  if(el.tagName==='SELECT'){ var i, d=0; for(i=0;i<el.options.length;i++) if(el.options[i].defaultSelected) d=i; return el.selectedIndex!==d; }
+  return el.value!==el.defaultValue||!!(el.validity&&el.validity.badInput);
+}
+function exPaintAround(box,html){
+  var live=Array.prototype.slice.call(box.querySelectorAll('input, select, textarea')), form={}, k, pairs=[], last=-1;
+  var changed=live.map(exChanged);
+  for(k in EX_FORM_IDS) if(live.some(function(el,i){ return changed[i]&&exFormHas(k,el.id); })) form[k]=true;   /* a half-filled add form is kept whole */
+  var want=live.map(function(el,i){ for(var f in form) if(exFormHas(f,el.id)) return 'form'; return changed[i]?'typed':(el===document.activeElement?'focus':''); });
+  if(!want.some(function(w){ return w; })) return false;
+  var fresh=document.createElement('div'); fresh.innerHTML=html;
+  var all=Array.prototype.slice.call(fresh.querySelectorAll('input, select, textarea'));
+  live.forEach(function(el,i){
+    if(!want[i]||el.disabled) return;
+    var key=exFieldKey(el), m=all.filter(function(x){ return key&&exFieldKey(x)===key; });
+    if(m.length!==1||m[0].disabled||all.indexOf(m[0])<=last) return;
+    var a=exChain(el,box), b=exChain(m[0],fresh);
+    if(a.length!==b.length||a.some(function(n,j){ return n.tagName!==b[j].tagName; })) return;
+    last=all.indexOf(m[0]); pairs.push({live:a,fresh:b,why:want[i]});
+  });
+  if(!pairs.length) return false;
+  exSwapAround(box,fresh,pairs,0);
+  return true;
+}
+function exFormHas(k,id){ return !!id&&(EX_FORM_IDS[k].indexOf(id)>=0||(k==='add'&&id==='f_photo')); }
+function exChain(el,top){ var out=[]; while(el&&el!==top){ out.unshift(el); el=el.parentNode; } return out; }
+function exSwapAround(live,fresh,pairs,d){   /* the kept branches never leave the page; all other nodes are swapped for the fresh ones */
+  var keep=[], i=0, n, nx, sub;
+  pairs.forEach(function(p){ if(keep.indexOf(p.live[d])<0) keep.push(p.live[d]); });
+  for(n=live.firstChild;n;n=nx){ nx=n.nextSibling; if(keep.indexOf(n)<0) live.removeChild(n); }
+  for(n=fresh.firstChild;n;n=nx){
+    nx=n.nextSibling; sub=pairs.filter(function(p){ return p.fresh[d]===n; });
+    if(!sub.length){ live.insertBefore(n,keep[i]||null); continue; }
+    if(sub[0].live.length===d+1) exKeepField(keep[i],n,sub[0].why); else exSwapAround(keep[i],n,sub,d+1);
+    i++;
+  }
+}
+function exKeepField(el,now,why){   /* the field stays; its row number, choices and stored value follow the new data */
+  ['onchange','oninput','data-i'].forEach(function(a){ var v=now.getAttribute(a); if(v!==null&&v!==el.getAttribute(a)) el.setAttribute(a,v); });
+  if(el.tagName==='SELECT'){
+    var was=el.selectedIndex<0?null:exOptKey(el.options[el.selectedIndex]), i, hit=-1;
+    if(why==='focus') was=exOptKey(now.options[now.selectedIndex]);   /* only opened, nothing chosen: follow the stored value */
+    if(exOptList(el)!==exOptList(now)) el.innerHTML=now.innerHTML;
+    for(i=0;i<el.options.length;i++){ el.options[i].defaultSelected=now.options[i].defaultSelected; if(hit<0&&exOptKey(el.options[i])===was) hit=i; }
+    el.selectedIndex=hit<0?now.selectedIndex:hit;
+    if(hit<0) toast('The option you chose is no longer in the list. Please choose again.','warn');
+    return;
+  }
+  if(why==='form'||el.type==='file') return;
+  var v=now.getAttribute('value'); if(v!==null&&v!==el.getAttribute('value')) el.setAttribute('value',v);
+  if(why==='focus'&&el.value!==now.value) el.value=now.value;
 }
 
 /* ═══════════════ RENDER ROUTER ═══════════════ */
@@ -1025,7 +1097,7 @@ function renderDash(){
     kpi('Month income',nINR(sum(tMonth,'income')),m,'g')+
     kpi('Month expense',nINR(sum(tMonth,'expense')),m,'r')+
     kpi('Month P&L',nINR(sum(tMonth,'income')-sum(tMonth,'expense')),(sum(tMonth,'income')-sum(tMonth,'expense'))<0?'loss':'profit',(sum(tMonth,'income')-sum(tMonth,'expense'))<0?'r':'g')+
-    kpi('Top expense head',topCat||'—',topCat?nINR(byCat[topCat]):'no expenses','a')+
+    kpi('Top expense head',esc(topCat||'—'),topCat?nINR(byCat[topCat]):'no expenses','a')+
   '</div>'+
   '<div class="card"><div class="card-h"><div><h3>'+dayLbl+'’s cash position</h3><p>'+t+' · auto-computed from the ledger</p></div><div class="actions"><button data-action="dashboard-open-cash-statement" class="btn sm p" onclick="go(\'stmt\')">Open cash statement →</button></div></div>'+
     '<div class="row" style="gap:20px"><div><div class="small muted">Expected closing cash</div><div style="font-size:22px;font-family:var(--font-serif)">'+nINR(d.expectedClosing)+'</div></div>'+
@@ -1057,9 +1129,9 @@ function renderLedger(){
       '<div class="fgrid">'+
        fld('Date <span style="color:#dc2626">*</span>','<input type="date" id="f_date" value="'+asOf()+'">')+
        fld('Amount (₹) <span style="color:#dc2626">*</span>','<input type="number" id="f_amt" min="0" step="0.01" placeholder="0.00">')+
-       fld('Payment mode','<select id="f_mode">'+MODES.map(function(x){return '<option>'+x+'</option>';}).join('')+'</select>')+
-       fld('Category','<select id="f_cat">'+(entryType==='income'?INC_CATS:EXP_CATS).map(function(x){return '<option>'+x+'</option>';}).join('')+'</select>')+
-       fld('Firm','<select id="f_firm">'+orgFirms().map(function(x){return '<option>'+esc(x)+'</option>';}).join('')+'</select>')+
+       fld('Payment mode','<select id="f_mode">'+MODES.map(function(x){return exOpt(x);}).join('')+'</select>')+
+       fld('Category','<select id="f_cat">'+(entryType==='income'?INC_CATS:EXP_CATS).map(function(x){return exOpt(x);}).join('')+'</select>')+
+       fld('Firm','<select id="f_firm">'+orgFirms().map(function(x){return exOpt(x);}).join('')+'</select>')+
        fld('Store (cash drawer)','<select id="f_store">'+storeOpts('')+'</select>')+
        fld('Vendor / payee','<input list="vlist" id="f_vendor" placeholder="optional" oninput="updVendGst()"><datalist id="vlist">'+vend.map(function(v){return '<option value="'+esc(v.name)+'"></option>';}).join('')+'</datalist><div id="f_vgst" class="small muted" style="margin-top:3px"></div>')+
        fld('Bill photo','<input type="file" id="f_photo" accept="image/*" capture="environment">')+
@@ -1072,19 +1144,19 @@ function renderLedger(){
       '</div>'+
       '<div class="row" style="margin-top:14px"><button data-action="save-ledger-entry" class="btn p" onclick="addEntry()">Save to ledger</button><span class="small muted">Duplicate (same date+amount+desc) will warn before saving.</span></div>'+
      '</div>';
-  document.getElementById('ledgerC').innerHTML =
+  exPaint('ledgerC',
   addCard+
   recurringCard()+
   '<div class="card"><div class="card-h"><div><h3>Ledger</h3><p>All income &amp; expense. Locked-day entries cannot be edited until the day is reopened.</p></div>'+
    '<div class="actions"><button data-action="export-ledger-csv" class="btn sm" onclick="exportLedgerCSV()">⇩ CSV</button></div></div>'+
    '<div class="fgrid" style="margin-bottom:12px">'+
-    fld('Type','<select id="lf_type" onchange="applyLF()"><option value="">All</option><option>income</option><option>expense</option></select>')+
-    fld('Mode','<select id="lf_mode" onchange="applyLF()"><option value="">All</option>'+MODES.map(function(x){return '<option>'+x+'</option>';}).join('')+'</select>')+
+    fld('Type','<select id="lf_type" onchange="applyLF()"><option value="">All</option><option value="income">income</option><option value="expense">expense</option></select>')+
+    fld('Mode','<select id="lf_mode" onchange="applyLF()"><option value="">All</option>'+MODES.map(function(x){return exOpt(x);}).join('')+'</select>')+
     fld('Month','<input type="month" id="lf_m" value="'+ym(asOf())+'" onchange="applyLF()">')+
     fld('Search','<input id="lf_q" placeholder="desc / vendor / category" oninput="applyLF()">','full')+
    '</div>'+
-   '<div id="ledList"></div></div>';
-  applyLF();
+   '<div id="ledList"></div></div>');
+  applyLF(); updVendGst();
 }
 function setET(t){ if(stBusy()) return; __exGen++; window.__et=t; renderLedger(); }
 /* Fix 2: the add form's content, read the same way addEntry reads it (one attempt per content) */
@@ -1265,8 +1337,8 @@ function editEntry(id){
   modal('Edit entry',
     (__mLock?'<div class="banner warn" style="margin-bottom:10px">⚠ <div>Month '+__m+' is tax-locked. Saving records an Owner override and marks the '+__m+' tax feed stale.</div></div>':'')+
     fld('Amount','<input id="m_amt" type="number" value="'+e.amount+'">')+
-    fld('Category','<select id="m_cat">'+(e.type==='income'?INC_CATS:EXP_CATS).map(function(c){return '<option'+(c===e.category?' selected':'')+'>'+c+'</option>';}).join('')+'</select>')+
-    fld('Mode','<select id="m_mode">'+MODES.map(function(c){return '<option'+(c===e.mode?' selected':'')+'>'+c+'</option>';}).join('')+'</select>')+
+    fld('Category','<select id="m_cat">'+exOptKept(e.type==='income'?INC_CATS:EXP_CATS,e.category)+(e.type==='income'?INC_CATS:EXP_CATS).map(function(c){return exOpt(c,c===e.category);}).join('')+'</select>')+
+    fld('Mode','<select id="m_mode">'+MODES.map(function(c){return exOpt(c,c===e.mode);}).join('')+'</select>')+
     fld('Store (cash drawer)','<select id="m_store">'+storeOpts(e.store||'')+'</select>')+
     (e.type==='expense'?
       fld('GST rate (%)','<input id="m_gstr" type="number" min="0" step="0.01" value="'+(e.gstRatePct||'')+'">')+
@@ -1360,7 +1432,7 @@ function voidEntry(id){
   modal('Void entry',
     (__mLock?'<div class="banner warn" style="margin-bottom:10px">⚠ <div>Month '+__m+' is tax-locked. Confirming records an Owner override and marks the '+__m+' tax feed stale.</div></div>':'')+
     '<p class="small muted" style="margin-bottom:10px">'+esc(e.description)+' · '+nINR(e.amount)+'</p>'+
-    fld('Reason','<select id="v_r">'+REASONS.map(function(r){return '<option>'+r+'</option>';}).join('')+'</select>')+
+    fld('Reason','<select id="v_r">'+REASONS.map(function(r){return exOpt(r);}).join('')+'</select>')+
     fld('Note','<input id="v_n" placeholder="optional detail">','full'),
     async function(){
       /* P1-18: the canned select (v_r) is always non-empty — a locked-month override also
@@ -1427,7 +1499,7 @@ function normRecTpl(t){
     id:t.id||uid('rt'),
     name:String(t.name==null?'':t.name),
     amount:num(t.amount),
-    category:EXP_CATS.indexOf(t.category)>=0?t.category:'Miscellaneous',
+    category:(typeof t.category==='string'&&t.category)?t.category:'Miscellaneous',   /* kept as stored, like normEntry */
     mode:MODES.indexOf(t.mode)>=0?t.mode:'Cash',
     vendor:t.vendor||'',
     firm:t.firm||'',
@@ -1499,10 +1571,10 @@ function recurringCard(){
         fld('Name','<input id="rt_name" placeholder="e.g. Shop rent">')+
         fld('Typical amount (₹)','<input id="rt_amt" type="number" min="0" step="0.01" placeholder="0.00">')+
         fld('Due day of month','<input id="rt_day" type="number" min="1" max="31" value="1">')+
-        fld('Category','<select id="rt_cat">'+EXP_CATS.map(function(c){return '<option'+(c==='Rent'?' selected':'')+'>'+c+'</option>';}).join('')+'</select>')+
-        fld('Payment mode','<select id="rt_mode">'+MODES.map(function(m){return '<option>'+m+'</option>';}).join('')+'</select>')+
+        fld('Category','<select id="rt_cat">'+EXP_CATS.map(function(c){return exOpt(c,c==='Rent');}).join('')+'</select>')+
+        fld('Payment mode','<select id="rt_mode">'+MODES.map(function(m){return exOpt(m);}).join('')+'</select>')+
         fld('Vendor / payee','<input id="rt_vendor" placeholder="optional">')+
-        fld('Firm','<select id="rt_firm">'+orgFirms().map(function(f){return '<option>'+esc(f)+'</option>';}).join('')+'</select>')+
+        fld('Firm','<select id="rt_firm">'+orgFirms().map(function(f){return exOpt(f);}).join('')+'</select>')+
         fld('Store (cash drawer)','<select id="rt_store">'+storeOpts('')+'</select>')+
       '</div><div class="row" style="margin-top:12px"><button data-action="add-recurring-template" class="btn p" onclick="addRecTpl()">Add template</button></div>'
     : (past?'':'<div class="small muted" style="margin-top:10px">Accounts / Owner can add or edit templates. Any role can post.</div>');
@@ -1547,11 +1619,11 @@ function editRecTpl(id){
   modal('Edit template — '+esc(t.name),
     fld('Name','<input id="re_name" value="'+esc(t.name)+'">')+
     fld('Typical amount (₹)','<input id="re_amt" type="number" min="0" step="0.01" value="'+t.amount+'">')+
-    fld('Category','<select id="re_cat">'+EXP_CATS.map(function(c){return '<option'+(c===t.category?' selected':'')+'>'+c+'</option>';}).join('')+'</select>')+
-    fld('Mode','<select id="re_mode">'+MODES.map(function(m){return '<option'+(m===t.mode?' selected':'')+'>'+m+'</option>';}).join('')+'</select>')+
+    fld('Category','<select id="re_cat">'+exOptKept(EXP_CATS,t.category)+EXP_CATS.map(function(c){return exOpt(c,c===t.category);}).join('')+'</select>')+
+    fld('Mode','<select id="re_mode">'+MODES.map(function(m){return exOpt(m,m===t.mode);}).join('')+'</select>')+
     fld('Due day of month (1–31)','<input id="re_day" type="number" min="1" max="31" value="'+t.dueDay+'">')+
     fld('Vendor / payee','<input id="re_vendor" value="'+esc(t.vendor)+'">')+
-    fld('Firm','<select id="re_firm">'+orgFirms().map(function(f){return '<option'+(f===t.firm?' selected':'')+'>'+esc(f)+'</option>';}).join('')+'</select>')+
+    fld('Firm','<select id="re_firm">'+orgFirms().map(function(f){return exOpt(f,f===t.firm);}).join('')+'</select>')+
     fld('Store (cash drawer)','<select id="re_store">'+storeOpts(t.store||'')+'</select>'),
     async function(){
       var name=val('re_name').trim(), amt=num(val('re_amt')), day=Math.floor(num(val('re_day')));
@@ -1688,7 +1760,7 @@ function renderStmt(){
   // VIEW-ONLY history: when the SELECTED statement day is before today, the
   // whole tab is read-only — deno inputs disabled, no close/approve/reopen.
   var pastDay=SD<todayStr(), ro=locked||pastDay;
-  document.getElementById('stmtC').innerHTML =
+  exPaint('stmtC',
   '<div class="card"><div class="card-h"><div><h3>Daily Cash Statement</h3><p>Auto-built from the ledger. Rows are read-only — add money in the Ledger tab.</p></div>'+
    '<div class="actions"><input type="date" value="'+SD+'" onchange="SD=this.value;renderStmt()" style="padding:7px 9px;border:1px solid var(--gray-300);border-radius:7px"><button data-action="print-cash-statement" class="btn sm" onclick="printStmt()">⎙ Print / WhatsApp</button></div></div>'+
    stScopeBar()+
@@ -1724,7 +1796,7 @@ function renderStmt(){
          : (can('close') ? '<button data-action="close-business-day" class="btn p" onclick="closeDay()">🔒 Close &amp; lock day</button>' : '<span class="small muted">Your role cannot close the day</span>')))+
    '</div>'+
    '<div class="small muted" style="margin-top:8px">Carry-forward to next day = counted cash − bank deposit = <b>'+nINR(Math.max(counted-bankDep,0))+'</b></div>'+
-  '</div>';
+  '</div>');
   exRelock();
 }
 /* Wave-5: per-store cash-drawer statement (SST is a store code). Mirrors the
@@ -1737,7 +1809,7 @@ function renderStmtStore(store){
   var delta=counted-d.expectedClosing, bal=Math.abs(delta)<1;
   var locked=!!sub.closed;
   var pastDay=SD<todayStr(), ro=locked||pastDay;
-  document.getElementById('stmtC').innerHTML =
+  exPaint('stmtC',
   '<div class="card"><div class="card-h"><div><h3>Cash Statement — '+esc(storeName(store))+'</h3><p>Per-store cash drawer. Only entries tagged to this store are shown.</p></div>'+
    '<div class="actions"><input type="date" value="'+SD+'" onchange="SD=this.value;renderStmt()" style="padding:7px 9px;border:1px solid var(--gray-300);border-radius:7px"><button data-action="print-store-statement" class="btn sm" onclick="printStmt()">⎙ Print / WhatsApp</button></div></div>'+
    stScopeBar()+
@@ -1773,7 +1845,7 @@ function renderStmtStore(store){
          : (can('close') ? '<button data-action="close-store-day" data-saagar-args="'+jargs(store)+'" class="btn p">🔒 Close &amp; lock drawer</button>' : '<span class="small muted">Your role cannot close the day</span>')))+
    '</div>'+
    '<div class="small muted" style="margin-top:8px">Carry-forward to next day = counted cash − bank deposit = <b>'+nINR(Math.max(counted-bankDep,0))+'</b></div>'+
-  '</div>';
+  '</div>');
   exRelock();
 }
 /* PRINT: rebuild the Cash Statement for SD as a self-contained doc for the on-screen
@@ -1853,7 +1925,7 @@ function cashRows(rows,type){
 function denoBox(title,kind,data,locked){
   return '<div class="st-box"><div class="st-th">'+title+'</div><div style="padding:12px"><div class="deno">'+
    DENOMS.map(function(v){
-     return '<div class="deno-row"><span>₹'+v+'</span><input type="number" min="0" '+(locked?'disabled':'')+' value="'+(data&&data[v]||'')+'" oninput="setDeno(\''+kind+'\','+v+',this.value)"><span class="num">'+nINR(num(data&&data[v])*v)+'</span></div>';
+     return '<div class="deno-row"><span>₹'+v+'</span><input type="number" min="0" '+(locked?'disabled':'')+' value="'+(data&&data[v]||'')+'" oninput="setDeno(\''+kind+'\','+v+',this.value,this)"><span class="num">'+nINR(num(data&&data[v])*v)+'</span></div>';
    }).join('')+
    '</div><div class="st-row tot" style="margin-top:8px"><span>Total</span><span>'+nINR(denoTotal(data))+'</span></div></div></div>';
 }
@@ -1861,19 +1933,30 @@ function denoBox(title,kind,data,locked){
 function denoBoxStore(store,title,kind,data,locked){
   return '<div class="st-box"><div class="st-th">'+esc(title)+'</div><div style="padding:12px"><div class="deno">'+
    DENOMS.map(function(v){
-     return '<div class="deno-row"><span>₹'+v+'</span><input type="number" min="0" '+(locked?'disabled':'')+' value="'+(data&&data[v]||'')+'" oninput="setDenoStore(\''+esc(store)+'\',\''+kind+'\','+v+',this.value)"><span class="num">'+nINR(num(data&&data[v])*v)+'</span></div>';
+     return '<div class="deno-row"><span>₹'+v+'</span><input type="number" min="0" '+(locked?'disabled':'')+' value="'+(data&&data[v]||'')+'" oninput="setDenoStore(\''+esc(store)+'\',\''+kind+'\','+v+',this.value,this)"><span class="num">'+nINR(num(data&&data[v])*v)+'</span></div>';
    }).join('')+
    '</div><div class="st-row tot" style="margin-top:8px"><span>Total</span><span>'+nINR(denoTotal(data))+'</span></div></div></div>';
 }
-function setDeno(kind,v,val){
+/* after each typed digit: refresh the totals around the live count box, so it keeps focus and cursor; a count that was not stored is redrawn from the saved data */
+function exCounted(ok){
+  if(!ok){ toast(ST_FAIL_CHG,'err'); renderStmt(); return; }
+  __exBg=true; try{ renderStmt(); } finally{ __exBg=false; }
+}
+/* notes are counted in whole numbers: a minus, a power (12e3) or a fraction is not stored, and the box goes back to the saved count.
+   Half-way ("-", "12e") the browser reports an empty value: that is not an emptied box, so nothing is stored yet */
+function exNotes(v,box){
+  if(box&&box.validity&&box.validity.badInput) return false;
+  if(/^\d*$/.test(String(v))) return true;
+  toast('Whole numbers only','err'); renderStmt(); return false;
+}
+function setDeno(kind,v,val,box){
   if(stBusy()) return;
   if(SD<todayStr()){ toast('Historical view is read-only','err'); return; }   // no writes on a past-date read
+  if(!exNotes(val,box)) return;
   var st=getStmt(SD); var key=kind==='phys'?'physDeno':'bankDeno';
   st[key]=st[key]||{}; st[key][v]=num(val);
   /* Fix 2: typing a count is a silent autosave (no message, no lock per key); Close & lock waits for the real save */
-  if(!exWrite(function(){ saveStmt(st); })) toast(ST_FAIL_CHG,'err');
-  // light refresh of totals only
-  renderStmt();
+  exCounted(exWrite(function(){ saveStmt(st); }));
 }
 function closeDay(){
   if(stBusy()) return;
@@ -1884,7 +1967,7 @@ function closeDay(){
   if(Math.abs(delta)>=1){
     modal('Cash mismatch — reason required',
       '<p class="small" style="margin-bottom:10px">Counted '+nINR(counted)+' vs expected '+nINR(d.expectedClosing)+' ('+(delta>0?'+':'')+nINR(delta)+'). Per SOP a reason must be recorded.</p>'+
-      fld('Reason','<select id="mm_r">'+REASONS.map(function(r){return '<option>'+r+'</option>';}).join('')+'</select>')+
+      fld('Reason','<select id="mm_r">'+REASONS.map(function(r){return exOpt(r);}).join('')+'</select>')+
       fld('Detail','<input id="mm_n" placeholder="explain the difference">','full'),
       function(){
         var rsn=val('mm_r')+(val('mm_n')?(' — '+val('mm_n')):'');
@@ -1925,7 +2008,7 @@ function reopenDay(){
   if(!can('reopen')){ toast('Only Owner can reopen','err'); return; }
   var st=getStmt(SD);
   modal('Reopen locked day',
-    fld('Reason','<select id="ro_r">'+REASONS.map(function(r){return '<option>'+r+'</option>';}).join('')+'</select>')+
+    fld('Reason','<select id="ro_r">'+REASONS.map(function(r){return exOpt(r);}).join('')+'</select>')+
     fld('Detail','<input id="ro_n" placeholder="audit note">','full'),
     async function(){
       if(!await stReauth('Reopen the locked day '+SD)) return false;
@@ -1947,13 +2030,13 @@ function stSub(st,store){
   st.byStore[store]=st.byStore[store]||{physDeno:{},bankDeno:{},closed:false,closedAt:null,closedBy:null,approved:false,approvedBy:null,approvedAt:null,reopenReason:null,mismatchReason:null,openingBalance:null};
   return st.byStore[store];
 }
-function setDenoStore(store,kind,v,valv){
+function setDenoStore(store,kind,v,valv,box){
   if(stBusy()) return;
   if(SD<todayStr()){ toast('Historical view is read-only','err'); return; }
+  if(!exNotes(valv,box)) return;
   var st=getStmt(SD); var sub=stSub(st,store); var key=kind==='phys'?'physDeno':'bankDeno';
   sub[key]=sub[key]||{}; sub[key][v]=num(valv);
-  if(!exWrite(function(){ saveStmt(st); })) toast(ST_FAIL_CHG,'err');   /* Fix 2: silent autosave, like setDeno */
-  renderStmt();
+  exCounted(exWrite(function(){ saveStmt(st); }));   /* Fix 2: silent autosave, like setDeno */
 }
 function closeStoreDay(store){
   if(stBusy()) return;
@@ -1978,7 +2061,7 @@ function closeStoreDay(store){
   if(Math.abs(delta)>=1){
     modal('Cash mismatch ('+storeName(store)+') — reason required',
       '<p class="small" style="margin-bottom:10px">Counted '+nINR(counted)+' vs expected '+nINR(d.expectedClosing)+' ('+(delta>0?'+':'')+nINR(delta)+'). Per SOP a reason must be recorded.</p>'+
-      fld('Reason','<select id="mm_r">'+REASONS.map(function(r){return '<option>'+r+'</option>';}).join('')+'</select>')+
+      fld('Reason','<select id="mm_r">'+REASONS.map(function(r){return exOpt(r);}).join('')+'</select>')+
       fld('Detail','<input id="mm_n" placeholder="explain the difference">','full'),
       function(){ sub.mismatchReason=val('mm_r')+(val('mm_n')?(' — '+val('mm_n')):''); return fin(true); });
     return;
@@ -2003,7 +2086,7 @@ function reopenStoreDay(store){
   if(!can('reopen')){ toast('Only Owner can reopen','err'); return; }
   var st=getStmt(SD); var sub=stSub(st,store);
   modal('Reopen '+storeName(store)+' drawer',
-    fld('Reason','<select id="ro_r">'+REASONS.map(function(r){return '<option>'+r+'</option>';}).join('')+'</select>')+
+    fld('Reason','<select id="ro_r">'+REASONS.map(function(r){return exOpt(r);}).join('')+'</select>')+
     fld('Detail','<input id="ro_n" placeholder="audit note">','full'),
     async function(){
       if(!await stReauth('Reopen the '+storeName(store)+' drawer for '+SD)) return false;
@@ -2021,7 +2104,7 @@ function renderPetty(){
   var pt=L(K.petty,{float:0,history:[]});
   var past=isPast(), dis=past?' disabled':'';
   var spent=getLedger().filter(function(e){return e.source==='petty'&&!e.void;}).reduce(function(s,e){return s+e.amount;},0);
-  document.getElementById('pettyC').innerHTML=
+  exPaint('pettyC',
   (past?'<div class="banner lock">🔒 <div>Viewing <b>'+asOf()+'</b> (past). Petty float top-up and disbursement are disabled in historical view.</div></div>':'')+
   '<div class="card"><div class="card-h"><div><h3>Petty cash float</h3><p>Small-cash bucket. Disbursements post to the ledger as Cash expenses.</p></div></div>'+
    '<div class="kgrid"><div class="kpi b"><div class="l">Float set</div><div class="v">'+nINR(pt.float)+'</div></div>'+
@@ -2035,9 +2118,9 @@ function renderPetty(){
   '<div class="card"><div class="card-h"><div><h3>Quick petty disbursement</h3></div></div>'+
    '<div class="fgrid">'+
     fld('Amount (₹)','<input id="pt_a" type="number" min="0"'+dis+'>')+
-    fld('Category','<select id="pt_c"'+dis+'>'+EXP_CATS.map(function(c){return '<option>'+c+'</option>';}).join('')+'</select>')+
+    fld('Category','<select id="pt_c"'+dis+'>'+EXP_CATS.map(function(c){return exOpt(c);}).join('')+'</select>')+
     fld('For','<input id="pt_d" placeholder="tea / auto / sundry"'+dis+'>','full')+
-   '</div><button data-action="record-petty-cash-disbursement" class="btn p" style="margin-top:12px" onclick="pettyOut()"'+dis+'>Record disbursement</button></div>';
+   '</div><button data-action="record-petty-cash-disbursement" class="btn p" style="margin-top:12px" onclick="pettyOut()"'+dis+'>Record disbursement</button></div>');
   exRelock();
 }
 var EX_PETTY_IDS=['pt_f','pt_a','pt_c','pt_d'];
@@ -2096,16 +2179,16 @@ function pettyOut(){
 function renderVendors(){
   var vs=L(K.vend,[]), past=isPast(), led=getLedger().filter(function(e){return !e.void;});
   var spend={}; led.forEach(function(e){ if(e.vendor) spend[e.vendor]=(spend[e.vendor]||0)+(e.type==='expense'?e.amount:0); });
-  document.getElementById('vendorsC').innerHTML=
+  exPaint('vendorsC',
   (past?'<div class="banner lock">🔒 <div>Viewing <b>'+asOf()+'</b> (past). Vendor list is read-only in historical view.</div></div>':'')+
   '<div class="card"><div class="card-h"><div><h3>Vendors / payees</h3><p>Used for entry auto-complete and spend reports.</p></div></div>'+
    '<div class="row"><input id="vn" placeholder="vendor name"'+(past?' disabled':'')+' style="padding:9px 11px;border:1px solid var(--gray-300);border-radius:8px;flex:1"><input id="vgst" placeholder="GSTIN (optional)"'+(past?' disabled':'')+' style="padding:9px 11px;border:1px solid var(--gray-300);border-radius:8px;width:170px;text-transform:uppercase"><button data-action="add-vendor" class="btn p" onclick="addVendor()"'+(past?' disabled':'')+'>Add</button></div>'+
    '<div class="twrap" style="margin-top:14px"><table class="gm-tbl-vendors" data-saagar-table-strategy="cards" data-saagar-table-workflow="vendors"><thead><tr><th>Vendor</th><th>GSTIN</th><th class="num">Total spend</th><th class="num">Entries</th><th></th></tr></thead><tbody>'+
     (vs.length?vs.map(function(v,vi){
       var cnt=led.filter(function(e){return e.vendor===v.name;}).length;
-      return '<tr><td class="name-cell" data-label="Vendor">'+esc(v.name)+'</td><td data-label="GSTIN"><input value="'+esc(v.gstin||'')+'" placeholder="—"'+(past?' disabled':'')+' style="width:150px;max-width:100%;padding:5px;border:1px solid var(--gray-300);border-radius:6px;font-size:12px;text-transform:uppercase" onchange="setVendGstin('+vi+',this.value)"></td><td class="num" data-label="Total spend">'+nINR(spend[v.name]||0)+'</td><td class="num" data-label="Entries">'+cnt+'</td><td class="num gm-del-cell" data-label="">'+(past?'':'<button data-action="remove-vendor" class="btn xs red" onclick="delVendor('+vi+')">Remove</button>')+'</td></tr>';
+      return '<tr><td class="name-cell" data-label="Vendor">'+esc(v.name)+'</td><td data-label="GSTIN"><input data-k="gstin:'+esc(v.name)+'" value="'+esc(v.gstin||'')+'" placeholder="—"'+(past?' disabled':'')+' style="width:150px;max-width:100%;padding:5px;border:1px solid var(--gray-300);border-radius:6px;font-size:12px;text-transform:uppercase" onchange="setVendGstin('+vi+',this.value)"></td><td class="num" data-label="Total spend">'+nINR(spend[v.name]||0)+'</td><td class="num" data-label="Entries">'+cnt+'</td><td class="num gm-del-cell" data-label="">'+(past?'':'<button data-action="remove-vendor" class="btn xs red" onclick="delVendor('+vi+')">Remove</button>')+'</td></tr>';
     }).join(''):'<tr><td colspan="5"><div class="empty">No vendors yet. They are also auto-added when you type a payee on an entry.</div></td></tr>')+
-   '</tbody></table></div></div>';
+   '</tbody></table></div></div>');
   exRelock();
 }
 function addVendor(){ if(stBusy()) return; if(isPast()){ toast('Historical view is read-only','err'); return; } var n=val('vn').trim(); if(!n)return; var g=(val('vgst')||'').trim().toUpperCase();
@@ -2138,7 +2221,7 @@ function renderBudget(){
   var m=ym(asOf()), past=isPast(), b=L(K.budg,{}), bm=b[m]||{};
   var led=getLedger().filter(function(e){return !e.void&&e.type==='expense'&&e.date.slice(0,7)===m;});
   var act={}; led.forEach(function(e){ act[e.category]=(act[e.category]||0)+e.amount; });
-  document.getElementById('budgetC').innerHTML=
+  exPaint('budgetC',
   (past?'<div class="banner lock">🔒 <div>Viewing <b>'+asOf()+'</b> (past). Budgets for '+m+' are read-only in historical view.</div></div>':'')+
   '<div class="card"><div class="card-h"><div><h3>Monthly budgets — '+m+'</h3><p>Set a cap per expense head; actuals tracked live from the ledger.</p></div>'+
    '<div class="actions">'+(past?'':'<button data-action="copy-previous-month-budgets" class="btn sm" onclick="copyBudgets()">⇩ Copy last month’s budgets</button>')+'</div></div>'+
@@ -2151,7 +2234,7 @@ function renderBudget(){
        '<td class="num" data-label="Used">'+(bg?pct+'%':'—')+'<div class="gauge"><div class="f '+(pct>100?'over':'')+'" style="width:'+Math.min(pct,100)+'%"></div></div></td>'+
        '<td data-label="Status">'+(!bg?'<span class="muted small">no budget</span>':pct>100?'<span class="bdg exp">over '+nINR(ac-bg)+'</span>':pct>=85?'<span class="bdg warn">near limit</span>':'<span class="bdg ok">ok</span>')+'</td></tr>';
     }).join('')+
-   '</tbody></table></div></div>';
+   '</tbody></table></div></div>');
   exRelock();
 }
 function setBudget(c,v){ if(stBusy()) return; if(isPast()){ toast('Historical view is read-only','err'); deferRender(renderBudget); return; } var m=ym(todayStr()),b=L(K.budg,{}); b[m]=b[m]||{}; b[m][c]=num(v);
@@ -2345,7 +2428,7 @@ function renderClose(){
   var canRates=!isPast()&&can('monthoverride');
   var feed=L(K.tax,{}); var saved=feed[CM];
   var unappr=daysAwaitingApproval();
-  document.getElementById('closeC').innerHTML=
+  exPaint('closeC',
   '<div class="card"><div class="card-h"><div><h3>Month close &amp; Tax feed</h3><p>Lock the month and generate a summary for Tax Compliance / your CA.</p></div>'+
    '<div class="actions"><input type="month" value="'+CM+'" onchange="CM=this.value;renderClose()" style="padding:7px;border:1px solid var(--gray-300);border-radius:7px"></div></div>'+
    '<div class="kgrid"><div class="kpi g"><div class="l">Income</div><div class="v">'+nINR(inc)+'</div></div>'+
@@ -2356,7 +2439,7 @@ function renderClose(){
    (isPast()?'<div class="banner lock">🔒 <div>Viewing <b>'+asOf()+'</b> (past). This is a read-only historical view — month-lock / tax-feed generation and edits are disabled. CSV export remains available.</div></div>':'')+
    '<div class="fgrid"><div class="fld"><label>Default GST rate (%) — used when a category has no rate below</label><input type="number" id="gstr" min="0" step="0.01" value="'+gst+'"'+(canRates?'':' disabled')+' onchange="saveGst(this.value)"></div>'+
     '<div class="fld"><label>Income amounts already include GST?</label><select id="gstbasis"'+(canRates?'':' disabled')+' onchange="saveGstBasis(this.value)"><option value="inclusive"'+(basis==='inclusive'?' selected':'')+'>Yes — GST is inside the amount</option><option value="exclusive"'+(basis==='exclusive'?' selected':'')+'>No — GST is added on top</option></select></div>'+
-    window.__gstCats.map(function(c,i){ return '<div class="fld"><label>Rate — '+esc(c)+' (%)</label><input type="number" min="0" step="0.01" data-i="'+i+'" value="'+(Object.prototype.hasOwnProperty.call(rates,c)?num(rates[c]):'')+'" placeholder="default '+gst+'"'+(canRates?'':' disabled')+' onchange="saveGstCat(this)"></div>'; }).join('')+
+    window.__gstCats.map(function(c,i){ return '<div class="fld"><label>Rate — '+esc(c)+' (%)</label><input type="number" min="0" step="0.01" data-k="gst:'+esc(c)+'" data-i="'+i+'" value="'+(Object.prototype.hasOwnProperty.call(rates,c)?num(rates[c]):'')+'" placeholder="default '+gst+'"'+(canRates?'':' disabled')+' onchange="saveGstCat(this)"></div>'; }).join('')+
    '</div>'+
    (canRates?'':(isPast()?'':'<div class="small muted" style="margin:-6px 0 8px">Only Owner can change GST rates.</div>'))+
    '<div class="twrap" style="margin-top:6px"><table class="gm-tbl-monthsum" data-saagar-table-strategy="cards" data-saagar-table-workflow="month-summary"><thead><tr><th>Head</th><th class="num">Amount</th></tr></thead><tbody>'+
@@ -2383,7 +2466,7 @@ function renderClose(){
         return raw.some(function(e){ return e && !e.void && String(e.date||'').slice(0,7)===CM && typeof e.createdAt==='string' && e.createdAt>gAt; }); })());
       if(!changed) return '';
       return '<div class="banner warn" style="margin-top:8px">⚠ <div><b>Ledger changed after the tax feed was generated</b> — regenerate the feed for '+CM+' before sharing with your CA.'+(saved.stale===true&&saved.staleAt?' <span class="small muted">(last change '+esc(String(saved.staleAt).slice(0,16).replace('T',' '))+')</span>':'')+'</div></div>'; })()+
-  '</div>';
+  '</div>');
   exRelock();
 }
 /* U06-F07: income amounts are cash collected, i.e. GST-INCLUSIVE by default (same basis as prefillGst on purchases).
@@ -2540,7 +2623,7 @@ function payReceivable(id){
     '<div class="fgrid">'+
       fld('Outstanding','<input value="'+nINR(out)+'" disabled>')+
       fld('Amount received (₹)','<input id="ud_pay_amt" type="number" min="0" step="0.01" value="'+out+'">')+
-      fld('Mode','<select id="ud_pay_mode">'+MODES.map(function(m){return '<option>'+m+'</option>';}).join('')+'</select>')+
+      fld('Mode','<select id="ud_pay_mode">'+MODES.map(function(m){return exOpt(m);}).join('')+'</select>')+
     '</div><p class="small muted">Recorded against this credit only. If you want the cash to appear in the day’s cash statement, also add it as Income in the Ledger tab.</p>',
     function(){ var a=num((document.getElementById('ud_pay_amt')||{}).value); if(a<=0){ toast('Enter an amount','warn'); return false; }
       if(a>out+0.5){ toast('More than outstanding — capped','warn'); a=out; }
@@ -2617,7 +2700,7 @@ function renderUdhaar(){
         '<td class="num">'+(isPast()?'<span class="bdg locked">🔒</span>':'<button data-action="pay-receivable" data-saagar-args="'+jargs(r.id)+'" class="btn xs p">Pay</button> <button data-action="remind-receivable" data-saagar-args="'+jargs(r.id)+'" class="btn xs">Remind</button> <button data-action="void-receivable" data-saagar-args="'+jargs(r.id)+'" class="btn xs red">✕</button>')+'</td>'+
         '</tr>'; }).join('')+'</tbody></table></div></div>'
     : '<div class="card"><div class="empty">No outstanding credit. Everyone has paid up. 🎉</div></div>';
-  document.getElementById('udhaarC').innerHTML = form+summary+list;
+  exPaint('udhaarC', form+summary+list);
   exRelock();
 }
 
@@ -2655,7 +2738,7 @@ render();
 /* U06-F05 part B: storage-core re-fires a synchronous 'storage' event on EVERY write in this window. During a sync post that was ~125 full renders
    (each re-reads the whole ledger). The post renders once itself when it finishes, so skip the event renders while it runs and collapse a burst of events into one render. */
 var __stLast=0, __stTimer=null;
-function __stRender(){ __stLast=Date.now(); try{ render(); } finally { __stLast=Date.now(); } }
+function __stRender(){ __stLast=Date.now(); __exBg=true; try{ render(); } finally { __exBg=false; __stLast=Date.now(); } }
 window.addEventListener('storage',function(){
   if(window.__syncBusy||(typeof exQuiet==='function'&&exQuiet())) return;   /* Fix 2: no redraw while a write runs or a save waits (the form reset waits for the real save) */
   if(Date.now()-__stLast>250){ __stRender(); return; }   /* first event of a burst renders at once, as before */

@@ -388,8 +388,8 @@
     "markerOffset": 1083
   },
   "expensePage": {
-    "bytes": 211299,
-    "sha256": "3874ff57df4db3b3a41117fef554b590abc48b861fb48d40cbef4286325d809d"
+    "bytes": 217245,
+    "sha256": "6826c47db8b882a911cb877628f2de287e841ccd391a9448b156cf0eb556975c"
   },
   "package": {
     "bytes": 20595,
@@ -417,7 +417,7 @@
   },
   "phase1Fixtures": {
     "capabilityRegisterSha256": "a5a60b3f811a2fc3538e8912795a7a81bf1bea6e2e628494f9751ced63cdbd5a",
-    "g0FrozenSha256": "dd21d529c6d4c28572321b566141b5da643e81a4ee99fbc70f9cb833bbb6ea11"
+    "g0FrozenSha256": "0b9cc8f887ae22818ffa4333fa6e44bc90908ad71c7ef3556acf34622d1fba78"
   },
   "mah4": {
     "dynamicLocal": {

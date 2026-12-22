@@ -788,8 +788,8 @@
       "file": "modules/expense/index.html",
       "subtitle": "Central financial ledger: income/expense, auto-locked daily cash statement, cross-module feeds, maker-checker.",
       "summary": "Single master ledger with auto cash reconciliation and WSC/Payroll/Stock/QMS integration.",
-      "bytes": 211299,
-      "sha256": "3874ff57df4db3b3a41117fef554b590abc48b861fb48d40cbef4286325d809d",
+      "bytes": 217245,
+      "sha256": "6826c47db8b882a911cb877628f2de287e841ccd391a9448b156cf0eb556975c",
       "source_title": "Tanishq Gold Mart · Expense Manager",
       "src": "modules/expense/index.html"
     },

@@ -101,8 +101,8 @@
    "sha256": "b36d8b85ef4d40c9e0206e77feabf71cded53eccbc7f42ce81904146b70d20d8"
   },
   "www/modules/expense/index.html": {
-   "bytes": 211299,
-   "sha256": "3874ff57df4db3b3a41117fef554b590abc48b861fb48d40cbef4286325d809d"
+   "bytes": 217245,
+   "sha256": "6826c47db8b882a911cb877628f2de287e841ccd391a9448b156cf0eb556975c"
   },
   "www/modules/grooming/grooming-ui.css": {
    "bytes": 20736,
