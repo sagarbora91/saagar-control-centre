@@ -10,6 +10,7 @@ import {
   REPO, WORKSPACE, SEVEN, FORBIDDEN_NOTE, abs, exists, readBuf, readText, sha256, sizeOf, listFiles, loadJson, fixtureBuf,
   workspaceExists, bytesIssues
 } from './lib/svc1-gov-common.mjs';
+import { undoBackupFix } from './lib/backup-fix-edits.mjs';
 
 const require = createRequire(import.meta.url);
 const register = loadJson('capability-register.json');
@@ -29,10 +30,10 @@ const WAVE2_EDITED = Object.freeze(['www/integration-bridge.js']);
 const D3_BEFORE = '    if(__llUnlocked){ llDismiss(); return; }\n    var on=false;';
 const D3_AFTER = '    if(__raState)return;if(__llUnlocked){ llDismiss(); return; }\n    var on=false;';
 
-test('T1.1 www/index.html grew by exactly 14 + 20 bytes: the service line of STORAGE_RULES and the D3 step-up guard, nothing else', () => {
+test('T1.1 www/index.html differs from G0 by the service line of STORAGE_RULES, the D3 step-up guard and the listed backup repair, nothing else', () => {
   const buf = readBuf('www/index.html');
   assert.equal(G0.indexHtml.bytesAfterPrefixEdit, 579803, 'the prefix edit alone gives 579,803 bytes');
-  assert.equal(buf.length, 579803 + 20, 'index.html must be 579,823 bytes');
+  assert.equal(buf.length, 580493, 'index.html must be 580493 bytes');
   assert.ok(buf.length < LIMIT, 'index.html must stay below 580,636');
   assert.equal(buf.includes(0x0d), false, 'index.html must stay LF only');
   assert.equal(buf[0] === 0xef && buf[1] === 0xbb, false, 'no BOM');
@@ -41,9 +42,11 @@ test('T1.1 www/index.html grew by exactly 14 + 20 bytes: the service line of STO
   assert.equal(text.split(BEFORE).length - 1, 0, 'the old service line is gone');
   assert.equal(text.split(D3_AFTER).length - 1, 1, 'the D3 guard occurs exactly once');
   assert.equal(text.split(D3_BEFORE).length - 1, 0, 'the unguarded launch-lock line is gone');
-  const reverted = text.replace(AFTER, BEFORE).replace(D3_AFTER, D3_BEFORE);
-  assert.equal(Buffer.byteLength(reverted, 'utf8'), G0.indexHtml.bytes, 'undoing the one edit gives the G0 size');
-  assert.equal(sha256(Buffer.from(reverted, 'utf8')), G0.indexHtml.sha256, 'undoing the one edit gives the exact G0 text');
+  const beforeRepair = undoBackupFix(text);
+  assert.equal(Buffer.byteLength(beforeRepair, 'utf8'), 579803 + 20, 'without the backup repair it is 579,823 bytes');
+  const reverted = beforeRepair.replace(AFTER, BEFORE).replace(D3_AFTER, D3_BEFORE);
+  assert.equal(Buffer.byteLength(reverted, 'utf8'), G0.indexHtml.bytes, 'undoing the edits gives the G0 size');
+  assert.equal(sha256(Buffer.from(reverted, 'utf8')), G0.indexHtml.sha256, 'undoing the edits gives the exact G0 text');
   assert.equal(text.split('saagar_svcs_').length - 1, 1, 'the prefix literal occurs once in the shell');
 });
 

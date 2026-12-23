@@ -189,6 +189,14 @@ function classification(change, before, after) {
       reason: 'The month and year boxes of the advance form now react when changed, so that the start year follows the chosen month and a typed year is kept.'
     };
   }
+  /* Exactly this one box: its inferred id follows its attributes, so taking the accept list away gives it a new id. Same handler. */
+  if ((change === 'removed' && capability.capabilityId === 'shell:action:restorefile:307797221e') ||
+      (change === 'added' && capability.capabilityId === 'shell:action:restorefile:4ecbe2ec60')) {
+    return {
+      reviewClass: 'backup-2026-12-restore-picker-no-type-filter',
+      reason: 'The "Restore from file" box no longer filters by file type, because Android greyed out the .sccbak backups of the app; the handler and its checks of the file content are unchanged.'
+    };
+  }
   if ((change === 'added' || change === 'removed') && capability.category === 'visible-action' &&
       PHASE6B_IDENTITY_SURFACES.has(String(capability.surface || '').split(':')[0])) {
     return {
@@ -368,10 +376,10 @@ export async function buildCapabilityDeltaLedger(workspaceRoot = root) {
   assert.equal(current.length, 769);
   assert.deepEqual(categoryCounts(baseline), { route: 12, 'visible-action': 469, permission: 22, 'persisted-outcome': 86, 'failure-posture': 66 });
   assert.deepEqual(categoryCounts(current), { route: 13, 'visible-action': 498, permission: 32, 'persisted-outcome': 90, 'failure-posture': 136 });
-  assert.equal(count('added'), 466);
-  assert.equal(count('removed'), 352);
-  assert.equal(count('changed'), 67);
-  assert.equal(classCount('handler-body-hash-only'), 42);
+  assert.equal(count('added'), 467);
+  assert.equal(count('removed'), 353);
+  assert.equal(count('changed'), 68);
+  assert.equal(classCount('handler-body-hash-only'), 43);
   assert.equal(classCount('failure-posture-source-boundary-change'), 21);
   assert.equal(classCount('report-presentation-enrichment-fallback-added'), 1);
   assert.equal(classCount('shell-global-search-v1-entry-button'), 1);
@@ -379,6 +387,7 @@ export async function buildCapabilityDeltaLedger(workspaceRoot = root) {
   assert.equal(classCount('fix-wave-2026-11-new-storage-key'), 4);
   assert.equal(classCount('fix-wave-2026-11-retired-storage-key'), 1);
   assert.equal(classCount('payroll-2026-12-advance-start-year'), 2);
+  assert.equal(classCount('backup-2026-12-restore-picker-no-type-filter'), 2);
   /* 0 while the seven service-stores-*.js files are untracked (the analyser reads tracked files only); 8 once they are
      committed, together with the tracked-state totals in the Service wave 1 ledger overlay. */
   assert.equal(classCount('service-wave-1-2026-11-stores-surface'), 8);

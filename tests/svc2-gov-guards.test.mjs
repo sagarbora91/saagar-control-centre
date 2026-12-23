@@ -9,6 +9,7 @@ import {
   WORKSPACE, PHASE1, BILLING, FORBIDDEN_NOTE, abs, exists, readBuf, readText, sha256, listFiles, loadJson, fixtureBuf, phase1Buf,
   workspaceExists, bytesIssues, gitChangedSinceG0, g0Buffer, STORAGE_REBOUND_FIXTURE
 } from './lib/svc2-gov-common.mjs';
+import { undoBackupFix } from './lib/backup-fix-edits.mjs';
 
 const require = createRequire(import.meta.url);
 const frozen = loadJson('g0-frozen.json');
@@ -19,13 +20,16 @@ const LIMIT = 580636;
 // The Expense page is NOT here: the default of owner question 3 is the marker row, so no Expense edit (plan 2.19).
 const INTEGRATOR_MAY_EDIT = Object.freeze(['scripts/analyze-modular-capability-delta.mjs']);
 
-test('T1.1 www/index.html is unchanged: 579,823 bytes, the G0 sha, LF only, no BOM, strictly below 580,636', () => {
+test('T1.1 www/index.html is the G0 page plus the listed backup repair: 580493 bytes, LF only, no BOM, strictly below 580,636', () => {
   const buf = readBuf('www/index.html');
   assert.equal(G0.indexHtml.bytes, 579823);
-  assert.equal(buf.length, 579823, 'index.html must stay exactly 579,823 bytes (no shell edit in wave 2)');
+  assert.equal(buf.length, 580493, 'index.html must stay exactly 580493 bytes');
   assert.ok(buf.length < LIMIT);
-  assert.equal(sha256(buf), G0.indexHtml.sha256);
-  assert.equal(sha256(buf), 'fb5377aefbae7c54a7bb520cdf04cebacbc3a586f78c65a25d3d21bb8119a444');
+  assert.equal(sha256(buf), 'faf1966c5f7f786321b5ad893e092eb0284192a063e4511a26e52509c4e3e528');
+  const before = Buffer.from(undoBackupFix(buf.toString('utf8')), 'utf8');
+  assert.equal(before.length, G0.indexHtml.bytes, 'without the backup repair it is the G0 page');
+  assert.equal(sha256(before), G0.indexHtml.sha256);
+  assert.equal(sha256(before), 'fb5377aefbae7c54a7bb520cdf04cebacbc3a586f78c65a25d3d21bb8119a444');
   assert.equal(buf.includes(0x0d), false, 'LF only');
   assert.equal(buf[0] === 0xef && buf[1] === 0xbb, false, 'no BOM');
   const text = buf.toString('utf8');

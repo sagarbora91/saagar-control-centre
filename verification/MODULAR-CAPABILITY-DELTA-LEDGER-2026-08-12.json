@@ -23,7 +23,7 @@
       "visible-action": 498
     },
     "conflicts": 0,
-    "inventorySha256": "1e730e452512e6e9c67eb41f5ce1e44f75ba0c2254cf6f7c4b46d75f81ff8b06"
+    "inventorySha256": "7c98a0fb23a9ac9156d55ebc2760c8fd868b4056f50387a7508ecafcf7190dd3"
   },
   "deltas": [
     {
@@ -35230,6 +35230,80 @@
           "bindings": [
             {
               "event": "click",
+              "expressionSha256": "b26a95ae859923034e7bf70f7a73422b59bdbad39018993071b6ee14aa91aaba",
+              "kind": "inline-event",
+              "qualifiedCalls": [],
+              "referencedHandlers": [
+                {
+                  "bodySha256": "f01a18918cc30c920f6136dd452a725014ab366ed6e2b6369641b62f28385ea6",
+                  "name": "exportMigration"
+                }
+              ]
+            }
+          ],
+          "element": "button"
+        },
+        "surface": "shell"
+      },
+      "baselineOutcomeSha256": "18e1e89e7f5b22d3dbff17bc46eb14bbfd4d4414e82f01911f0c854bc70e84a0",
+      "bindingReview": {
+        "baseline": {
+          "bindings": 1,
+          "expressionSha256": [
+            "b26a95ae859923034e7bf70f7a73422b59bdbad39018993071b6ee14aa91aaba"
+          ],
+          "handlerNames": [
+            "exportMigration"
+          ],
+          "referencedHandlerBodies": 1
+        },
+        "current": {
+          "bindings": 1,
+          "expressionSha256": [
+            "b26a95ae859923034e7bf70f7a73422b59bdbad39018993071b6ee14aa91aaba"
+          ],
+          "handlerNames": [
+            "exportMigration"
+          ],
+          "referencedHandlerBodies": 1
+        }
+      },
+      "capabilityId": "shell:action:export-migration-bundle:184728a061",
+      "category": "visible-action",
+      "change": "changed",
+      "current": {
+        "category": "visible-action",
+        "outcome": {
+          "bindings": [
+            {
+              "event": "click",
+              "expressionSha256": "b26a95ae859923034e7bf70f7a73422b59bdbad39018993071b6ee14aa91aaba",
+              "kind": "inline-event",
+              "qualifiedCalls": [],
+              "referencedHandlers": [
+                {
+                  "bodySha256": "de153f20e9ee275a10ddc8338d029852d6ea880626fb99748836b21e6149e4d4",
+                  "name": "exportMigration"
+                }
+              ]
+            }
+          ],
+          "element": "button"
+        },
+        "surface": "shell"
+      },
+      "currentOutcomeSha256": "7e6caae74c9f7e39e1098a6cb1aafa1cdee3905e7b9513c98cde850a75320c02",
+      "ownerApproval": "pending",
+      "reason": "The stable visible-action binding is unchanged; only the referenced handler implementation hash changed during extraction.",
+      "reviewClass": "handler-body-hash-only"
+    },
+    {
+      "baseline": {
+        "category": "visible-action",
+        "outcome": {
+          "bindings": [
+            {
+              "event": "click",
               "expressionSha256": "e0dfcb1da37702782c733f6262d94e9014e4a68172da5eb6dd441bb327759ac9",
               "kind": "inline-event",
               "qualifiedCalls": [],
@@ -38101,6 +38175,108 @@
           "bindings": [
             {
               "event": "change",
+              "expressionSha256": "e5ded9f1cc266947d9fe69ecf5cdbf67f4e58c5fb2c8726715233ed358f7045b",
+              "kind": "inline-event",
+              "qualifiedCalls": [],
+              "referencedHandlers": [
+                {
+                  "bodySha256": "5cc41e055e8f1dc21375790e67fc3a27f55dd43ca81c2b884c6473eab363a7e1",
+                  "name": "handleRestoreFile"
+                }
+              ]
+            }
+          ],
+          "element": "input",
+          "type": "file"
+        },
+        "surface": "shell"
+      },
+      "baselineOutcomeSha256": "71e48648a1c19a261bce3d04f31b4cfa0ec4a22ff9ffc2109633405c56f63b45",
+      "bindingReview": {
+        "baseline": {
+          "bindings": 1,
+          "expressionSha256": [
+            "e5ded9f1cc266947d9fe69ecf5cdbf67f4e58c5fb2c8726715233ed358f7045b"
+          ],
+          "handlerNames": [
+            "handleRestoreFile"
+          ],
+          "referencedHandlerBodies": 1
+        },
+        "current": {
+          "bindings": 0,
+          "expressionSha256": [],
+          "handlerNames": [],
+          "referencedHandlerBodies": 0
+        }
+      },
+      "capabilityId": "shell:action:restorefile:307797221e",
+      "category": "visible-action",
+      "change": "removed",
+      "current": null,
+      "currentOutcomeSha256": null,
+      "ownerApproval": "pending",
+      "reason": "The \"Restore from file\" box no longer filters by file type, because Android greyed out the .sccbak backups of the app; the handler and its checks of the file content are unchanged.",
+      "reviewClass": "backup-2026-12-restore-picker-no-type-filter"
+    },
+    {
+      "baseline": null,
+      "baselineOutcomeSha256": null,
+      "bindingReview": {
+        "baseline": {
+          "bindings": 0,
+          "expressionSha256": [],
+          "handlerNames": [],
+          "referencedHandlerBodies": 0
+        },
+        "current": {
+          "bindings": 1,
+          "expressionSha256": [
+            "e5ded9f1cc266947d9fe69ecf5cdbf67f4e58c5fb2c8726715233ed358f7045b"
+          ],
+          "handlerNames": [
+            "handleRestoreFile"
+          ],
+          "referencedHandlerBodies": 1
+        }
+      },
+      "capabilityId": "shell:action:restorefile:4ecbe2ec60",
+      "category": "visible-action",
+      "change": "added",
+      "current": {
+        "category": "visible-action",
+        "outcome": {
+          "bindings": [
+            {
+              "event": "change",
+              "expressionSha256": "e5ded9f1cc266947d9fe69ecf5cdbf67f4e58c5fb2c8726715233ed358f7045b",
+              "kind": "inline-event",
+              "qualifiedCalls": [],
+              "referencedHandlers": [
+                {
+                  "bodySha256": "5cc41e055e8f1dc21375790e67fc3a27f55dd43ca81c2b884c6473eab363a7e1",
+                  "name": "handleRestoreFile"
+                }
+              ]
+            }
+          ],
+          "element": "input",
+          "type": "file"
+        },
+        "surface": "shell"
+      },
+      "currentOutcomeSha256": "71e48648a1c19a261bce3d04f31b4cfa0ec4a22ff9ffc2109633405c56f63b45",
+      "ownerApproval": "pending",
+      "reason": "The \"Restore from file\" box no longer filters by file type, because Android greyed out the .sccbak backups of the app; the handler and its checks of the file content are unchanged.",
+      "reviewClass": "backup-2026-12-restore-picker-no-type-filter"
+    },
+    {
+      "baseline": {
+        "category": "visible-action",
+        "outcome": {
+          "bindings": [
+            {
+              "event": "change",
               "expressionSha256": "3acdec122f8468e9ab512582049835649c754f1c108d03730c59a3b74de9a099",
               "kind": "inline-event",
               "qualifiedCalls": [],
@@ -38926,15 +39102,15 @@
       "current": {
         "category": "failure-posture",
         "outcome": {
-          "catchBlocks": 561,
+          "catchBlocks": 565,
           "explicitFallbackSites": 101,
-          "swallowedCatchBlocks": 397,
-          "throwSites": 51,
-          "userVisibleErrorSites": 221
+          "swallowedCatchBlocks": 399,
+          "throwSites": 53,
+          "userVisibleErrorSites": 223
         },
         "surface": "shell"
       },
-      "currentOutcomeSha256": "613efa0a92619b62f14b2cb28c59f96686e13839c3accfb7955f86aa302972cb",
+      "currentOutcomeSha256": "d7cb9cdab2eee9ded628fdbb4f7979a13ed2b651e8f896f092ee1465646b7357",
       "ownerApproval": "pending",
       "reason": "Catch, throw, visible-error or fallback sites moved as logic was extracted across module and shared-script boundaries.",
       "reviewClass": "failure-posture-source-boundary-change"
@@ -45410,16 +45586,16 @@
   },
   "schemaVersion": 1,
   "summary": {
-    "added": 466,
+    "added": 467,
     "bindingStructureChanged": 3,
-    "capabilityApprovalsRequired": 885,
-    "changed": 67,
+    "capabilityApprovalsRequired": 888,
+    "changed": 68,
     "changedFailurePostures": 22,
-    "changedVisibleActions": 45,
-    "comparisonDeltaSha256": "a2e95d0576ba1f8c5724a15d9b391845db16572e6f733924fa151213b038d433",
-    "handlerBodyHashOnly": 42,
+    "changedVisibleActions": 46,
+    "comparisonDeltaSha256": "42616ae8d1e599eb8741ab87a244a020bdaaea47f16842c8278e5660e2210d51",
+    "handlerBodyHashOnly": 43,
     "netCapabilities": 114,
-    "removed": 352,
+    "removed": 353,
     "reportPresentationFallbacks": 1
   }
 }

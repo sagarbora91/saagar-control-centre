@@ -16,12 +16,12 @@ const Y2 = '2027-06-01T00:00:00.000Z';
 const NEW_KEY_RE = /^saagar_svcs_(invoices|receipts)_v1_FY\d{4}-\d{2}(_p\d+)?$/;
 const newKeys = (adapter) => adapter.svcsKeys().filter((k) => NEW_KEY_RE.test(k));
 
-test('T2S-B1 STORAGE_RULES unchanged and the shell file is untouched: 579,823 bytes, below 580,636, LF only', () => {
+test('T2S-B1 STORAGE_RULES unchanged and the shell file has its recorded size: 580493 bytes, below 580,636, LF only', () => {
   const box = shellBox(new Map());
   const rules = plain(box.run('STORAGE_RULES'));
   assert.deepEqual(rules.service, { exact: ['saagar_wsf_v2', 'saagar_wsf_settings_v1', 'saagar_invoice_seq_v1'], prefix: ['saagar_svcs_'] });
   const bytes = fs.readFileSync(INDEX_PATH);
-  assert.equal(bytes.length, 579823);
+  assert.equal(bytes.length, 580493);
   assert.ok(bytes.length < 580636);
   assert.equal(bytes.indexOf(13), -1, 'LF only');
   assert.notDeepEqual(Array.from(bytes.subarray(0, 3)), [0xEF, 0xBB, 0xBF], 'no BOM');

@@ -1,0 +1,65 @@
+{
+ "file": "www/index.html",
+ "before": {
+  "bytes": 579823,
+  "sha256": "fb5377aefbae7c54a7bb520cdf04cebacbc3a586f78c65a25d3d21bb8119a444"
+ },
+ "after": {
+  "bytes": 580493,
+  "sha256": "faf1966c5f7f786321b5ad893e092eb0284192a063e4511a26e52509c4e3e528"
+ },
+ "edits": [
+  {
+   "now": "            <input id=\"restoreFile\" class=\"hidden\" type=\"file\" onchange=\"handleRestoreFile(this.files&&this.files[0]);this.value=''\" />",
+   "was": "            <input id=\"restoreFile\" class=\"hidden\" type=\"file\" accept=\"application/json,.json,.sccbak,application/vnd.saagar.backup+json\" onchange=\"handleRestoreFile(this.files&&this.files[0]);this.value=''\" />"
+  },
+  {
+   "now": "  payload.manifest = migrationManifest(payload);\n  window.__stBackupPayload = payload;",
+   "was": "  payload.manifest = migrationManifest(payload);\n  window.__stBackupPayload = payload;\n  try{ auditLog('migration.export',{keys:Object.keys(payload.localStorage).length}); }catch(e){}"
+  },
+  {
+   "now": "}\n/* A blob link saves nothing on Android. The file is a .part until its size is right (ASCII: characters = bytes). */\nasync function saveBackupToDocuments(fname, sealed){\n  const FS=fsPluginShell(), path='SaagarBCC-Backups/'+fname, directory='DOCUMENTS', step=4194304; let made=path+'.part';\n  const put=(how,i)=>FS[how]({path:made,data:sealed.slice(i,i+step),directory,encoding:'utf8',recursive:true});\n  const check=async()=>{ if((await FS.stat({path:made,directory})).size!==sealed.length) throw new Error('wrong file size'); };\n  try{\n    await put('writeFile',0);\n    for(let i=step;i<sealed.length;i+=step) await put('appendFile',i);\n    await check();\n    await FS.rename({from:made,to:path,directory,toDirectory:directory}); made=path;\n    await check(); return path;\n  }catch(e){\n    await FS.deleteFile({path:made,directory}).catch(()=>{}); throw e;\n  }\n}",
+   "was": "}"
+  },
+  {
+   "now": "  // §15 PHOTO BACKUP — photos join ONLY when storage-core owns the DB (flag ON). Never fall back to\n  // window.__SaagarPhoto: it is there even with the flag OFF.",
+   "was": "  // §15 PHOTO BACKUP — fold Filesystem-backed photos into the JSON bundle, but ONLY when storage-core\n  // owns the DB (flag ON ⇒ window.SaagarStore.enabled). When the flag is OFF, SaagarStore is absent so\n  // __photoApi is null → we NEVER call photo-store and the ORIGINAL synchronous download path runs,\n  // byte-identical to APK #43. [review fix: previously fell back to window.__SaagarPhoto — which\n  // photo-store ALWAYS stashes — so snapshot() ran and the download went async even with the flag OFF.]"
+  },
+  {
+   "now": "    // §evidence: watch photos (wsf|caseId) + compliance evidence (firmId|FY|itemId) from the SaagarEvidence\n    // IndexedDB: a list [{itemKey,name,type,addedAt,dataURL}]. None → no 'evidence' field.",
+   "was": "    // §evidence: watch photos (wsf|caseId) + compliance evidence (firmId|FY|itemId) live in the SaagarEvidence\n    // IndexedDB store — independent of storage-core, so they were in NO backup before. Ride along as a sibling\n    // list [{itemKey,name,type,addedAt,dataURL}]. Empty/absent → no 'evidence' field (byte-identical when no photos)."
+  },
+  {
+   "now": "      var __fname=`${payload.manifest?'SaagarCC_migration':'Saagar_Traders_Backup'}_${todayIso()}_${new Date().toTimeString().slice(0,8).replace(/:/g,'')}.sccbak`;",
+   "was": "      var __fname=`${payload.manifest ? `SaagarCC_migration_${todayIso()}` : `Saagar_Traders_Backup_${todayIso()}_${new Date().toTimeString().slice(0,8).replace(/:/g,'')}`}.sccbak`;"
+  },
+  {
+   "now": "      var __path;\n      try{\n        if(fsPluginShell()||(window.Capacitor&&window.Capacitor.isNativePlatform())) __path=await saveBackupToDocuments(__fname,__sealed);\n        else downloadText(__fname, __sealed, 'application/vnd.saagar.backup+json');\n      }catch(e){\n        window.__stBackupPayload=null; closeModal();\n        try{ window.SaagarExportControl.recordOutcome(__token,'failed'); }catch(_e){}\n        alert('Backup was NOT saved. Older backups are unchanged. Check the free space and try again.\\n\\n'+__fname+'\\n'+(e.message||e)); return;\n      }\n      const __big=__sealed.length>67108864;   // Restore refuses it: no backup date\n      if(!__big) setLastBackup();\n      var __ale = {keys:Object.keys(payload.localStorage).length, scope:payload.scope, encrypted:true, file:__path};",
+   "was": "      setLastBackup();\n      var __ale = {keys:Object.keys(payload.localStorage).length, scope:payload.scope, encrypted:true};"
+  },
+  {
+   "now": "      try{ auditLog('backup.export', __ale); if(payload.manifest) auditLog('migration.export', __ale); }catch(e){}",
+   "was": "      auditLog('backup.export', __ale);\n      downloadText(__fname, __sealed, 'application/vnd.saagar.backup+json');"
+  },
+  {
+   "now": "      closeModal(); try{ renderHome(); }catch(e){}\n      const __m='Encrypted backup downloaded. Keep its recovery passphrase safe.', __i=window.SaagarI18n;\n      if(__path) alert((__i?__i.translate(__m,getLang()):__m)+'\\n\\nDocuments/'+__path+(__big?'\\n\\nWARNING: over 64 MB. Restore cannot open it.':''));\n      else toast(__m);",
+   "was": "      closeModal(); renderHome(); toast('Encrypted backup downloaded. Keep its recovery passphrase safe.');"
+  },
+  {
+   "now": "  // Evidence (IndexedDB) is engine-INDEPENDENT, so gather it in BOTH paths.",
+   "was": "  // Watch/compliance photos (IndexedDB SaagarEvidence) are engine-INDEPENDENT, so gather them in BOTH paths."
+  },
+  {
+   "now": "    // flag OFF: no photo-store / no QMS archive, but evidence (IndexedDB) still rides along.",
+   "was": "    // flag OFF: no photo-store / no QMS archive, but evidence (IndexedDB) still rides along. When there is no\n    // evidence the emitted JSON is byte-identical to before (no 'evidence' field); only the timing is async."
+  },
+  {
+   "now": "  if(owner==='grooming') return {ok:Array.isArray(parsed),reason:'Grooming day data must be an array'};\n  if(k==='payroll_fnf_v1') return {ok:Array.isArray(parsed),reason:'Settlements must be an array'};",
+   "was": "  if(owner==='grooming') return {ok:Array.isArray(parsed),reason:'Grooming day data must be an array'};"
+  },
+  {
+   "now": "    /* Leave also owns config keys (leavedesk_weekoff_v1 / _caps_v1 / _blackouts_v1 / _entitlements_v1): plain\n       objects without employees[]. Check employees[] on the main state only, or a restore silently drops them. */",
+   "was": "    /* Wave-12: leave owns SIBLING config keys (leavedesk_weekoff_v1 / _caps_v1 / _blackouts_v1 / _entitlements_v1)\n       that are plain objects and do NOT carry employees[]. The old single employees[] check rejected them on\n       restore — silently dropping weekly-off, per-store caps, blackout dates and entitlements on a\n       migration/new-device restore (and it already broke entitlements pre-Wave-12). Validate the PRIMARY state\n       on employees[], and every config sibling on being a plain object — mirrors the per-key service branch above. */"
+  }
+ ]
+}
