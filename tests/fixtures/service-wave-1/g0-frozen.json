@@ -121,8 +121,8 @@
    "sha256": "bcf60690b54f04464195c8a5ab5229bc24860a97e711f4b407cbfa11b4f52828"
   },
   "www/modules/payroll/index.html": {
-   "bytes": 241069,
-   "sha256": "6da4b2e5248dd06342c4e5fcab35f029488b1086969e12bb059c325a90f63eb5"
+   "bytes": 263111,
+   "sha256": "c7b3bd5e05ead12e7a274e29b01a5a069a83772a65e36a874a2b5756a639f6f2"
   },
   "www/modules/payroll/payroll-ui.css": {
    "bytes": 50046,

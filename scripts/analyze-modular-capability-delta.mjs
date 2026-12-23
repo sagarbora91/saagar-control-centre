@@ -182,6 +182,13 @@ function classification(change, before, after) {
       reason: 'New compare-only control for the ETP report-engine bridge (tablet side, Wave 6); owner decision given in chat, 2026-11-12.'
     };
   }
+  /* Exactly these two boxes of the Payroll advance form. They existed before without a handler, so the analyser did not count them. */
+  if (change === 'added' && ['payroll:action:advmonth:6fce562055', 'payroll:action:advyear:ec226f6ba3'].includes(capability.capabilityId)) {
+    return {
+      reviewClass: 'payroll-2026-12-advance-start-year',
+      reason: 'The month and year boxes of the advance form now react when changed, so that the start year follows the chosen month and a typed year is kept.'
+    };
+  }
   if ((change === 'added' || change === 'removed') && capability.category === 'visible-action' &&
       PHASE6B_IDENTITY_SURFACES.has(String(capability.surface || '').split(':')[0])) {
     return {
@@ -358,10 +365,10 @@ export async function buildCapabilityDeltaLedger(workspaceRoot = root) {
     item.reviewClass !== 'handler-body-hash-only').map(item => item.capabilityId).sort(compareText);
 
   assert.equal(baseline.length, 655);
-  assert.equal(current.length, 767);
+  assert.equal(current.length, 769);
   assert.deepEqual(categoryCounts(baseline), { route: 12, 'visible-action': 469, permission: 22, 'persisted-outcome': 86, 'failure-posture': 66 });
-  assert.deepEqual(categoryCounts(current), { route: 13, 'visible-action': 496, permission: 32, 'persisted-outcome': 90, 'failure-posture': 136 });
-  assert.equal(count('added'), 464);
+  assert.deepEqual(categoryCounts(current), { route: 13, 'visible-action': 498, permission: 32, 'persisted-outcome': 90, 'failure-posture': 136 });
+  assert.equal(count('added'), 466);
   assert.equal(count('removed'), 352);
   assert.equal(count('changed'), 67);
   assert.equal(classCount('handler-body-hash-only'), 42);
@@ -371,6 +378,7 @@ export async function buildCapabilityDeltaLedger(workspaceRoot = root) {
   assert.equal(classCount('etp-engine-bridge-compare-v1-capability'), 5);
   assert.equal(classCount('fix-wave-2026-11-new-storage-key'), 4);
   assert.equal(classCount('fix-wave-2026-11-retired-storage-key'), 1);
+  assert.equal(classCount('payroll-2026-12-advance-start-year'), 2);
   /* 0 while the seven service-stores-*.js files are untracked (the analyser reads tracked files only); 8 once they are
      committed, together with the tracked-state totals in the Service wave 1 ledger overlay. */
   assert.equal(classCount('service-wave-1-2026-11-stores-surface'), 8);

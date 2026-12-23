@@ -14,16 +14,16 @@
     "inventorySha256": "8efd32f52bad0774af8db0771903232d4afb06e3d5669d24c9ee08568bbbabb9"
   },
   "current": {
-    "capabilities": 767,
+    "capabilities": 769,
     "categories": {
       "failure-posture": 136,
       "permission": 32,
       "persisted-outcome": 90,
       "route": 13,
-      "visible-action": 496
+      "visible-action": 498
     },
     "conflicts": 0,
-    "inventorySha256": "2b0aaa4a8dfd18c9569bc3317d7a43ffc4ccbccbd021dd83894edcf7f055569b"
+    "inventorySha256": "1e730e452512e6e9c67eb41f5ce1e44f75ba0c2254cf6f7c4b46d75f81ff8b06"
   },
   "deltas": [
     {
@@ -11229,15 +11229,15 @@
               "qualifiedCalls": [],
               "referencedHandlers": [
                 {
-                  "bodySha256": "30380f656114ab251c787d6dc3fd73718a1c2dbe15f9670e19fe8e04601790ba",
-                  "name": "importJSON"
-                },
-                {
                   "bodySha256": "73e7f93607db8436499c50902ecdb046b0ea46ba5110d37d28a96e27745c4741",
                   "name": "importJSON"
                 },
                 {
                   "bodySha256": "9788c1e0a9cc2d5a25abffb9f31a267ae341011c7d4a361aaf4be585987059e4",
+                  "name": "importJSON"
+                },
+                {
+                  "bodySha256": "de60198c17d41b4077547a403d2fcea8ed6abfd374502f58243d158b1a5d3261",
                   "name": "importJSON"
                 }
               ]
@@ -11248,7 +11248,7 @@
         },
         "surface": "leave"
       },
-      "currentOutcomeSha256": "d4aa0c7bc37ef3fe4e6d335929a35e28d43baf9e381591ed7ed56935f2d7f6e0",
+      "currentOutcomeSha256": "d5415ea8964a453f84dddb8b875742fbe6baf52b40cc32a94968a121e09a1d07",
       "ownerApproval": "pending",
       "reason": "Phase 6B replaced an analyser-inferred control identity with a stable semantic identity; the module-specific restoration test removes only the annotation and reproduces the frozen pre-annotation bytes.",
       "reviewClass": "phase6b-stable-identity-annotation"
@@ -13486,6 +13486,100 @@
           "referencedHandlerBodies": 0
         },
         "current": {
+          "bindings": 1,
+          "expressionSha256": [
+            "f7b609618aeffaaf87f1dba8c58a5a4a22167c1fb64c40f23d09d40f2a2db38c"
+          ],
+          "handlerNames": [
+            "advMonthPick"
+          ],
+          "referencedHandlerBodies": 1
+        }
+      },
+      "capabilityId": "payroll:action:advmonth:6fce562055",
+      "category": "visible-action",
+      "change": "added",
+      "current": {
+        "category": "visible-action",
+        "outcome": {
+          "bindings": [
+            {
+              "event": "change",
+              "expressionSha256": "f7b609618aeffaaf87f1dba8c58a5a4a22167c1fb64c40f23d09d40f2a2db38c",
+              "kind": "inline-event",
+              "qualifiedCalls": [],
+              "referencedHandlers": [
+                {
+                  "bodySha256": "c0237cdb42fe6b20862b052b10888541c3e000b3d24401a2d3f249e61c19b452",
+                  "name": "advMonthPick"
+                }
+              ]
+            }
+          ],
+          "element": "select"
+        },
+        "surface": "payroll"
+      },
+      "currentOutcomeSha256": "07f6ee610414323f02e1e67540e63912f0d1fe748e797d093b9236fcb67c2586",
+      "ownerApproval": "pending",
+      "reason": "The month and year boxes of the advance form now react when changed, so that the start year follows the chosen month and a typed year is kept.",
+      "reviewClass": "payroll-2026-12-advance-start-year"
+    },
+    {
+      "baseline": null,
+      "baselineOutcomeSha256": null,
+      "bindingReview": {
+        "baseline": {
+          "bindings": 0,
+          "expressionSha256": [],
+          "handlerNames": [],
+          "referencedHandlerBodies": 0
+        },
+        "current": {
+          "bindings": 1,
+          "expressionSha256": [
+            "87854b1d7808651e331cbb723e287bd64b884b873471fcf7d0185a4c40738c65"
+          ],
+          "handlerNames": [],
+          "referencedHandlerBodies": 0
+        }
+      },
+      "capabilityId": "payroll:action:advyear:ec226f6ba3",
+      "category": "visible-action",
+      "change": "added",
+      "current": {
+        "category": "visible-action",
+        "outcome": {
+          "bindings": [
+            {
+              "event": "input",
+              "expressionSha256": "87854b1d7808651e331cbb723e287bd64b884b873471fcf7d0185a4c40738c65",
+              "kind": "inline-event",
+              "qualifiedCalls": [],
+              "referencedHandlers": []
+            }
+          ],
+          "element": "input",
+          "type": "number"
+        },
+        "surface": "payroll"
+      },
+      "currentOutcomeSha256": "e4e6b7c803d8e60e359eb84400717869d292b53621ffb832cb5e98bbfdafe451",
+      "ownerApproval": "pending",
+      "reason": "The month and year boxes of the advance form now react when changed, so that the start year follows the chosen month and a typed year is kept.",
+      "reviewClass": "payroll-2026-12-advance-start-year"
+    },
+    {
+      "baseline": null,
+      "baselineOutcomeSha256": null,
+      "bindingReview": {
+        "baseline": {
+          "bindings": 0,
+          "expressionSha256": [],
+          "handlerNames": [],
+          "referencedHandlerBodies": 0
+        },
+        "current": {
           "bindings": 0,
           "expressionSha256": [],
           "handlerNames": [],
@@ -13776,7 +13870,7 @@
               "qualifiedCalls": [],
               "referencedHandlers": [
                 {
-                  "bodySha256": "a426ba96b27e55a04fbf57d342bde389f7dc7927b806a35723689714e179c600",
+                  "bodySha256": "79a8e0b281661d9413463424dd18dc09239df28a67770f6e5831fe6d271177b7",
                   "name": "closeMonth"
                 }
               ]
@@ -13786,7 +13880,7 @@
         },
         "surface": "payroll"
       },
-      "currentOutcomeSha256": "65eeffd1a727ce8980d7abe2bb90486eee3072f2a673e9b2ff72751426482378",
+      "currentOutcomeSha256": "5503ecae9613377f5a6b766504b76b7c523b7a2d1e3d9ebc8c3d25d72330611f",
       "ownerApproval": "pending",
       "reason": "Phase 6B replaced an analyser-inferred control identity with a stable semantic identity; the module-specific restoration test removes only the annotation and reproduces the frozen pre-annotation bytes.",
       "reviewClass": "phase6b-stable-identity-annotation"
@@ -13876,7 +13970,7 @@
               "qualifiedCalls": [],
               "referencedHandlers": [
                 {
-                  "bodySha256": "8d1cf63384b0390a5177d51005a361eb9646eb7d11ace2386059c5662e68407e",
+                  "bodySha256": "f5dfc6bc45dc7923dea99e8deae8976df0c689245a7860ee21ad7cdcd55bddab",
                   "name": "lockRun"
                 }
               ]
@@ -13886,7 +13980,7 @@
         },
         "surface": "payroll"
       },
-      "currentOutcomeSha256": "6fbba8f95fd097b863bd839c7fc2b456a26799746eeb56c4d7ffdf28e1baf018",
+      "currentOutcomeSha256": "81d87aee8b16b137e70af4edb2b318a486d8361858cc9e104b17c2a4da5b8743",
       "ownerApproval": "pending",
       "reason": "Phase 6B replaced an analyser-inferred control identity with a stable semantic identity; the module-specific restoration test removes only the annotation and reproduces the frozen pre-annotation bytes.",
       "reviewClass": "phase6b-stable-identity-annotation"
@@ -14126,7 +14220,7 @@
               "qualifiedCalls": [],
               "referencedHandlers": [
                 {
-                  "bodySha256": "1043208a6e457ead4b1eb6ba5c083ab28a63f12bd74ab93309eba3b5e374a7e8",
+                  "bodySha256": "e953f1f97e283033e11973961a97dd45844cdc301d69d4b91793acedd51a357d",
                   "name": "unlockRun"
                 }
               ]
@@ -14136,7 +14230,7 @@
         },
         "surface": "payroll"
       },
-      "currentOutcomeSha256": "bddc9eb974449e4f5fb183f04364a92af76499ce78a21eee45f37d25ba882d14",
+      "currentOutcomeSha256": "d8f05182f9afedfae61d332c8c5b28a016dd31d19bdadf160f3059c32840f234",
       "ownerApproval": "pending",
       "reason": "Phase 6B replaced an analyser-inferred control identity with a stable semantic identity; the module-specific restoration test removes only the annotation and reproduces the frozen pre-annotation bytes.",
       "reviewClass": "phase6b-stable-identity-annotation"
@@ -14392,7 +14486,7 @@
               "qualifiedCalls": [],
               "referencedHandlers": [
                 {
-                  "bodySha256": "5f3ead83ed823ee65160b479f4a8c459d62e300086ab478f1733ec16be59239b",
+                  "bodySha256": "afc1dd4576985109705077fa657ace28f929b0c4d7971e579411d5201c9353d2",
                   "name": "createAdvance"
                 }
               ]
@@ -14402,7 +14496,7 @@
         },
         "surface": "payroll"
       },
-      "currentOutcomeSha256": "3f13306526eeec982e73f4f28c0dd9cd1c8fa4ae169b56b23ab4265c24a02a43",
+      "currentOutcomeSha256": "e2818de4cd955d99d98842efe1534b88f40150f2e9c025e1065efb9c25fd5d42",
       "ownerApproval": "pending",
       "reason": "Phase 6B replaced an analyser-inferred control identity with a stable semantic identity; the module-specific restoration test removes only the annotation and reproduces the frozen pre-annotation bytes.",
       "reviewClass": "phase6b-stable-identity-annotation"
@@ -14892,7 +14986,7 @@
               "qualifiedCalls": [],
               "referencedHandlers": [
                 {
-                  "bodySha256": "fed41fface67074706d1ba31880e90b025df91706051ca436ff00094571bae39",
+                  "bodySha256": "813c85fbd3e7a636c4f420ac209c6037e34984d2c93a943a27ab57a0c3467dff",
                   "name": "fnfAddManual"
                 }
               ]
@@ -14902,7 +14996,7 @@
         },
         "surface": "payroll"
       },
-      "currentOutcomeSha256": "61e8696bf67a57a274495f406be80cff86cd3dbb62a7a29281a0a6c4267afffb",
+      "currentOutcomeSha256": "3aa5d2043f2d298ed0a4fe67c03a9b8b45152907b7f4fa8569cb301edfd085d2",
       "ownerApproval": "pending",
       "reason": "Phase 6B replaced an analyser-inferred control identity with a stable semantic identity; the module-specific restoration test removes only the annotation and reproduces the frozen pre-annotation bytes.",
       "reviewClass": "phase6b-stable-identity-annotation"
@@ -14992,7 +15086,7 @@
               "qualifiedCalls": [],
               "referencedHandlers": [
                 {
-                  "bodySha256": "180fb76e181c5d6a3edcbdf2037497607052567e217337995d59ac3ba00d5bb1",
+                  "bodySha256": "70dd70e3e000f067e797f7dcb9408b12a3decd0c224e68f59e1aa52df369efad",
                   "name": "renderFnfPreview"
                 }
               ]
@@ -15002,7 +15096,7 @@
         },
         "surface": "payroll"
       },
-      "currentOutcomeSha256": "38fd58d6689caaa6833c9a796f89343b208736a591dbe0f58edd087154893738",
+      "currentOutcomeSha256": "19222a67232c9cc4e9dc9e31bb3fb22deeb7f08469950024db8ee65669de8b14",
       "ownerApproval": "pending",
       "reason": "Phase 6B replaced an analyser-inferred control identity with a stable semantic identity; the module-specific restoration test removes only the annotation and reproduces the frozen pre-annotation bytes.",
       "reviewClass": "phase6b-stable-identity-annotation"
@@ -15142,7 +15236,7 @@
               "qualifiedCalls": [],
               "referencedHandlers": [
                 {
-                  "bodySha256": "50cf18ab66d04536590668d3d187d9c4d7fbc4bfaa5cb348806b2cac4e7974eb",
+                  "bodySha256": "2cf98cda205621335f008ae8695fbe03e22c9f19160692b93d234f8a30a0aaf1",
                   "name": "fnfGenerate"
                 }
               ]
@@ -15152,7 +15246,7 @@
         },
         "surface": "payroll"
       },
-      "currentOutcomeSha256": "c92509112cc4abb1b4f9855a54eb5222d2c40d8138777a910fa024191bad34d6",
+      "currentOutcomeSha256": "5369e40401f023232d0b9ef7a2d01e567172eb89c612db7a468e9e4e8d691d64",
       "ownerApproval": "pending",
       "reason": "Phase 6B replaced an analyser-inferred control identity with a stable semantic identity; the module-specific restoration test removes only the annotation and reproduces the frozen pre-annotation bytes.",
       "reviewClass": "phase6b-stable-identity-annotation"
@@ -15593,15 +15687,15 @@
               "qualifiedCalls": [],
               "referencedHandlers": [
                 {
-                  "bodySha256": "30380f656114ab251c787d6dc3fd73718a1c2dbe15f9670e19fe8e04601790ba",
-                  "name": "importJSON"
-                },
-                {
                   "bodySha256": "73e7f93607db8436499c50902ecdb046b0ea46ba5110d37d28a96e27745c4741",
                   "name": "importJSON"
                 },
                 {
                   "bodySha256": "9788c1e0a9cc2d5a25abffb9f31a267ae341011c7d4a361aaf4be585987059e4",
+                  "name": "importJSON"
+                },
+                {
+                  "bodySha256": "de60198c17d41b4077547a403d2fcea8ed6abfd374502f58243d158b1a5d3261",
                   "name": "importJSON"
                 }
               ]
@@ -15612,7 +15706,7 @@
         },
         "surface": "payroll"
       },
-      "currentOutcomeSha256": "9414b086d6e18341894c2b2a2d96909073c8d390e146b83070c8a0f6d791bb65",
+      "currentOutcomeSha256": "79b81aff5ca6200049797648a79f745408e44aa2e67af283d386b740468ee025",
       "ownerApproval": "pending",
       "reason": "Phase 6B replaced an analyser-inferred control identity with a stable semantic identity; the module-specific restoration test removes only the annotation and reproduces the frozen pre-annotation bytes.",
       "reviewClass": "phase6b-stable-identity-annotation"
@@ -16345,7 +16439,7 @@
               "qualifiedCalls": [],
               "referencedHandlers": [
                 {
-                  "bodySha256": "77ab086a8df0de4d572ff73ed98e03397ad26e8425032c4628d5f65456fdffbc",
+                  "bodySha256": "14f037d690a1edd1c824a7b21c1c8501d5c1ce4e3f00fb38248bacc801dd67dc",
                   "name": "resetAll"
                 },
                 {
@@ -16359,7 +16453,7 @@
         },
         "surface": "payroll"
       },
-      "currentOutcomeSha256": "bf91a613920278d33a87cc7eb09eaa6169ce7a2d561d91dbaca1619f58b0c8af",
+      "currentOutcomeSha256": "7ce61b744611c071bdb28bf2117cfef98d294404f6416348656738e645b91a6e",
       "ownerApproval": "pending",
       "reason": "Phase 6B replaced an analyser-inferred control identity with a stable semantic identity; the module-specific restoration test removes only the annotation and reproduces the frozen pre-annotation bytes.",
       "reviewClass": "phase6b-stable-identity-annotation"
@@ -19615,15 +19709,15 @@
       "current": {
         "category": "failure-posture",
         "outcome": {
-          "catchBlocks": 30,
-          "explicitFallbackSites": 28,
-          "swallowedCatchBlocks": 14,
+          "catchBlocks": 34,
+          "explicitFallbackSites": 34,
+          "swallowedCatchBlocks": 17,
           "throwSites": 1,
-          "userVisibleErrorSites": 69
+          "userVisibleErrorSites": 74
         },
         "surface": "payroll"
       },
-      "currentOutcomeSha256": "4e811e63292069e2953ada00f9bbc2497ab575e295ca6a13e49f1e5152ff615f",
+      "currentOutcomeSha256": "88f1b81a1258aa4f73b154d8103e009bcc366b0958254dac82497e28719d667c",
       "ownerApproval": "pending",
       "reason": "Catch, throw, visible-error or fallback sites moved as logic was extracted across module and shared-script boundaries.",
       "reviewClass": "failure-posture-source-boundary-change"
@@ -40384,15 +40478,15 @@
               "qualifiedCalls": [],
               "referencedHandlers": [
                 {
-                  "bodySha256": "30380f656114ab251c787d6dc3fd73718a1c2dbe15f9670e19fe8e04601790ba",
-                  "name": "importJSON"
-                },
-                {
                   "bodySha256": "73e7f93607db8436499c50902ecdb046b0ea46ba5110d37d28a96e27745c4741",
                   "name": "importJSON"
                 },
                 {
                   "bodySha256": "9788c1e0a9cc2d5a25abffb9f31a267ae341011c7d4a361aaf4be585987059e4",
+                  "name": "importJSON"
+                },
+                {
+                  "bodySha256": "de60198c17d41b4077547a403d2fcea8ed6abfd374502f58243d158b1a5d3261",
                   "name": "importJSON"
                 }
               ]
@@ -40403,7 +40497,7 @@
         },
         "surface": "stock"
       },
-      "currentOutcomeSha256": "81c753053bbdf17696d4ac22936c731e84996fd3a4c8797d4e6fcb7d003b0810",
+      "currentOutcomeSha256": "8801e815f3f6e51639e6a8dc4f351b7c42cfd3ea6eee0b589cb08b919e843919",
       "ownerApproval": "pending",
       "reason": "Phase 6B replaced an analyser-inferred control identity with a stable semantic identity; the module-specific restoration test removes only the annotation and reproduces the frozen pre-annotation bytes.",
       "reviewClass": "phase6b-stable-identity-annotation"
@@ -45316,15 +45410,15 @@
   },
   "schemaVersion": 1,
   "summary": {
-    "added": 464,
+    "added": 466,
     "bindingStructureChanged": 3,
-    "capabilityApprovalsRequired": 883,
+    "capabilityApprovalsRequired": 885,
     "changed": 67,
     "changedFailurePostures": 22,
     "changedVisibleActions": 45,
-    "comparisonDeltaSha256": "df350e0ae3346a44d29c7a5c2ff740f3291fd23edb52046b08f49abb5beebecf",
+    "comparisonDeltaSha256": "a2e95d0576ba1f8c5724a15d9b391845db16572e6f733924fa151213b038d433",
     "handlerBodyHashOnly": 42,
-    "netCapabilities": 112,
+    "netCapabilities": 114,
     "removed": 352,
     "reportPresentationFallbacks": 1
   }

@@ -832,8 +832,8 @@
       "file": "modules/payroll/index.html",
       "subtitle": "Saagar Traders Payroll Suite — attendance, salary days, deductions, statutory, PDF/Excel payslips. Data key unchanged.",
       "summary": "Latest Saagar Traders payroll (single-file, offline). Same payroll_suite_v1_2026 data as before.",
-      "bytes": 241069,
-      "sha256": "6da4b2e5248dd06342c4e5fcab35f029488b1086969e12bb059c325a90f63eb5",
+      "bytes": 263111,
+      "sha256": "c7b3bd5e05ead12e7a274e29b01a5a069a83772a65e36a874a2b5756a639f6f2",
       "source_title": "Gold Mart Group — Payroll Suite",
       "src": "modules/payroll/index.html"
     },

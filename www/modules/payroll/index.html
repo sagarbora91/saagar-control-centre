@@ -416,14 +416,14 @@
       <div><label style="font-size:11px;font-weight:700;color:var(--g600);display:block;margin-bottom:4px">Date</label>
         <input id="advDate" type="date" style="width:100%;padding:9px;border:1.5px solid var(--g300);border-radius:8px"></div>
       <div><label style="font-size:11px;font-weight:700;color:var(--g600);display:block;margin-bottom:4px">Deduct in Month</label>
-        <select id="advMonth" style="width:100%;padding:9px;border:1.5px solid var(--g300);border-radius:8px"></select></div>
+        <select id="advMonth" onchange="advMonthPick()" style="width:100%;padding:9px;border:1.5px solid var(--g300);border-radius:8px"></select></div>
       <div><label style="font-size:11px;font-weight:700;color:var(--g600);display:block;margin-bottom:4px">Deduct from (start) Year</label>
-        <input id="advYear" type="number" style="width:100%;padding:9px;border:1.5px solid var(--g300);border-radius:8px"></div>
+        <input id="advYear" type="number" oninput="advYearTyped=true" style="width:100%;padding:9px;border:1.5px solid var(--g300);border-radius:8px"></div>
       <div><label style="font-size:11px;font-weight:700;color:var(--g600);display:block;margin-bottom:4px">Monthly EMI ₹ <span style="font-weight:400;color:var(--gray-500)">(0 = full in one month)</span></label>
         <input id="advEmi" type="number" min="0" placeholder="0" style="width:100%;padding:9px;border:1.5px solid var(--g300);border-radius:8px"></div>
       <div><label style="font-size:11px;font-weight:700;color:var(--g600);display:block;margin-bottom:4px">Mode of Payment</label>
         <select id="advMode" style="width:100%;padding:9px;border:1.5px solid var(--g300);border-radius:8px">
-          <option>Cash</option><option>Bank Transfer / NEFT</option><option>UPI</option><option>Cheque</option><option>Other</option>
+          <option value="Cash">Cash</option><option value="Bank Transfer / NEFT">Bank Transfer / NEFT</option><option value="UPI">UPI</option><option value="Cheque">Cheque</option><option value="Other">Other</option>
         </select></div>
       <div><label style="font-size:11px;font-weight:700;color:var(--g600);display:block;margin-bottom:4px">Reference No. <span style="font-weight:400;color:var(--gray-500)">(cheque/UPI/txn)</span></label>
         <input id="advRef" type="text" placeholder="e.g. UPI ref / cheque no." style="width:100%;padding:9px;border:1.5px solid var(--g300);border-radius:8px"></div>
@@ -494,7 +494,7 @@
   <!-- ══ Wave 11 P1-27 — FULL & FINAL SETTLEMENT ══ -->
   <section class="table-wrap" id="fnf-card" style="padding:18px;background:var(--paper);border-radius:14px;margin-top:14px">
     <h3 style="margin:0 0 6px;color:var(--navy);font-size:14px">🤝 Full &amp; Final Settlement</h3>
-    <p style="font-size:12px;color:var(--g600);margin:0 0 12px">Assembles the final month's salary (current period: <span id="fnfPeriod"></span>), overtime, statutory deductions and the FULL advance outstanding for a retiring / retired employee. Generates a printable F&amp;F sheet and saves it for re-print. Does not change salary or advance data.</p>
+    <p style="font-size:12px;color:var(--g600);margin:0 0 12px">Assembles the final month's salary (current period: <span id="fnfPeriod"></span>), overtime, statutory deductions and the FULL advance outstanding for a retiring / retired employee. Generates a printable F&amp;F sheet and saves it for re-print. A saved settlement closes the advances it recovered. Salary data is not changed.</p>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;align-items:end">
       <div><label style="font-size:11px;font-weight:700;color:var(--g600);display:block;margin-bottom:4px">Employee</label>
         <select data-action="fnfemp" id="fnfEmp" style="width:100%;padding:9px;border:1.5px solid var(--g300);border-radius:8px" onchange="renderFnfPreview()"></select></div>
@@ -1023,6 +1023,7 @@ function normalizeState(raw){
 // Advance voucher: created when an employee takes an advance; mapped to a pay period.
 function normalizeAdvance(a){
   a=a||{};
+  const st=(Array.isArray(a.settled)?a.settled:[]).filter(e=>e&&e.fnf&&safeN(e.amt)!==0).map(e=>({fnf:String(e.fnf),who:String(e.who||""),period:String(e.period||""),amt:safeN(e.amt),at:String(e.at||"")}));   /* part of this voucher recovered by saved settlements; a corrected settlement stores only its difference, which can be negative */
   return{
     id:Math.max(0,Math.trunc(safeN(a.id))),   /* S10-F04: id is printed into onclick="delAdvance(..)"; an imported text id must never reach the markup */
     voucherNo:String(a.voucherNo||""),
@@ -1037,10 +1038,12 @@ function normalizeAdvance(a){
     reason:String(a.reason||""),
     deductMonth:MONTHS.includes(a.deductMonth)?a.deductMonth:(state&&state.meta?state.meta.month:"January"),
     deductYear:safeN(a.deductYear)||(state&&state.meta?safeN(state.meta.year):new Date().getFullYear()),
-    createdAt:String(a.createdAt||new Date().toISOString())
+    createdAt:String(a.createdAt||new Date().toISOString()),
+    ...(st.length?{settled:st}:{})
   };
 }
-function loadState(){
+function loadState(){loadStateNow();fnfResume();fnfRelink();}
+function loadStateNow(){
   const emb=defaultState();
   // READ-ONLY-PAST: never persist on load when viewing a past date (write-on-read guard).
   if(Array.isArray(emb.rows)&&emb.rows.length>0){state=normalizeState(emb);if(!ST_READ_ONLY){try{mirrorRowOutputs();localStorage.setItem(STORAGE_KEY,JSON.stringify(state));}catch(e){}}return;}
@@ -1058,7 +1061,8 @@ function loadState(){
 function mirrorRowOutputs(){
   if(!state||!Array.isArray(state.rows))return;
   const r2=v=>Math.round((safeN(v)+Number.EPSILON)*100)/100;
-  state.rows.forEach(row=>{
+  __pyMirror=true;   /* stored figures must fit the stored vouchers, also while a settlement waits for its save */
+  try{state.rows.forEach(row=>{
     if(!row||row.firm!=="GM")return;
     if(row.active===false){row.grossPayable=0;row.pf=0;row.esic=0;row.pt=0;row.net=0;row.pfER=0;row.esicER=0;return;}   /* S10-F05: a retired employee adds nothing to the figures other modules sum */
     try{
@@ -1071,7 +1075,7 @@ function mirrorRowOutputs(){
       row.pt=r2(c.pt);
       row.net=r2(c.finalPay);
     }catch(e){/* never let mirroring block a save */}
-  });
+  });}finally{__pyMirror=false;}
   /* S10-F05: the shell and the reports read meta.run.status; keep it equal to the status of the period being shown */
   try{state.meta.run=state.meta.run||{};state.meta.run.status=runStatus(curKey());}catch(e){}
 }
@@ -1136,7 +1140,7 @@ function stSaved(onOk, onFail, failMsg) {
 var PY_SEQ = 0, PY_AUTO_BUSY = false, PY_AUTO_AGAIN = false, PY_CHIP_T = null, PY_SAVING = 'Saving…', PY_SAVED = 'Saved';
 var PY_FNF_FAIL = 'F&F not saved yet, so the PDF was not opened. Keep the app open and press Generate again.';
 var PY_LOCK_FAIL = 'Lock not saved yet. Keep the app open and press "Save lock again".';
-var __pyAdvPend = null, __pyFnfPend = null, __pyLockPend = null;   /* {seq, ...}: written by an explicit action, not yet confirmed saved */
+var __pyAdvPend = null, __pyFnfPend = null, __pyLockPend = null, __pyMirror = false;   /* {seq, ...}: written by an explicit action, not yet confirmed saved */
 function pyChip(kind, text) {
   var c = document.getElementById('save-status'); if (!c) return;
   if (PY_CHIP_T) { clearTimeout(PY_CHIP_T); PY_CHIP_T = null; }
@@ -1147,8 +1151,8 @@ function pyChip(kind, text) {
   else { c.textContent = PY_SAVING; c.className = 'status-chip'; c.style.background = ''; c.style.color = ''; }
 }
 function pyDurable(seq) {   /* a flush that started after a pending entry was written answered true: that entry is saved */
-  if (__pyAdvPend && seq > __pyAdvPend.seq) __pyAdvPend = null;
-  if (__pyFnfPend && seq > __pyFnfPend.seq) __pyFnfPend = null;
+  /* voucher: the pending mark stays until its own success step, so the same form pressed again never makes a second voucher */
+  if (__pyFnfPend && !__pyFnfPend.ok && seq > __pyFnfPend.seq) { __pyFnfPend.ok = true; fnfMark(); try { updateBadges(); renderFnfHistory(); } catch (e) {} }   /* saved: its advances are closed from now on; Generate again re-opens the same record */
   if (__pyLockPend && seq > __pyLockPend.seq) { __pyLockPend = null; if (ST_BUSY === 0) { try { renderApproval(); } catch (e) {} } }   /* the "Save lock again" button goes back to normal */
 }
 /* L1: leaving the page (Home, app to background): write typing that is still waiting for its 450 ms timer now,
@@ -1261,7 +1265,13 @@ function advRecoveredBefore(v,idx){
   return s;
 }
 // Total recovered across ALL locked runs (for ledger display).
-function advRecoveredTotal(v){return advRecoveredBefore(v,Number.MAX_SAFE_INTEGER);}
+function advRecoveredTotal(v){return advRecoveredBefore(v,Number.MAX_SAFE_INTEGER)+advSettled(v);}
+// Recovered by saved settlements. A settlement not saved yet does not count.
+function fnfUnsaved(){return __pyFnfPend&&!__pyFnfPend.ok?__pyFnfPend.id:"";}
+function advSettled(v,own){   // own: count only the entries it accepts
+  const skip=__pyMirror?"":fnfUnsaved();
+  return (v.settled||[]).reduce((s,e)=>s+((skip&&e.fnf===skip)||(own&&!own(e))?0:safeN(e.amt)),0);
+}
 function advOutstanding(v){return Math.max(0,safeN(v.amount)-advRecoveredTotal(v));}
 // Scheduled recovery of a voucher in a given month/year (EMI-aware).
 function advScheduled(v,m,y){
@@ -1269,10 +1279,15 @@ function advScheduled(v,m,y){
   if(cur<start) return 0;
   const k=pkey(m,y), run=getRun(k);
   if(run&&run.status==="locked") return safeN(run.advRecovered&&run.advRecovered[v.id]); // historical truth
-  const outstanding=safeN(v.amount)-advRecoveredBefore(v,cur);
+  const outstanding=safeN(v.amount)-advRecoveredBefore(v,cur)-advSettled(v);
   if(outstanding<=0) return 0;
   const emi=safeN(v.emi);
   return emi>0?Math.min(emi,outstanding):outstanding; // emi 0 ⇒ recover full balance now
+}
+// What the pay-run really takes for a voucher: only from employees in the run. Locked months: the recorded figure.
+function advTaken(v,m,y){
+  const amt=advScheduled(v,m,y);
+  return amt<=0||isLocked(pkey(m,y))?amt:amt*activeGmRows().filter(r=>advMatch(v,r)).length;
 }
 // Advance deducted from THIS employee in the CURRENT pay period.
 function advanceForRow(row){
@@ -1532,7 +1547,7 @@ function renderGM(){
       <td class="no-print gm-del-cell"><button class="row-del" onclick="delRow(${gi})">✕</button></td>
       <td class="gm-sr-cell" data-label="Sr">${li+1}</td>
       <td class="name-cell"><input type="text" value="${escA(row.name)}" data-row="${gi}" data-field="name"></td>
-      <td data-label="Gender"><select data-row="${gi}" data-field="gender" style="width:36px"><option ${row.gender==="M"?"selected":""}>M</option><option ${row.gender==="F"?"selected":""}>F</option></select></td>
+      <td data-label="Gender"><select data-row="${gi}" data-field="gender" style="width:36px"><option value="M" ${row.gender==="M"?"selected":""}>M</option><option value="F" ${row.gender==="F"?"selected":""}>F</option></select></td>
       <td class="calc-cell" data-label="Gross Salary"><input type="number" value="${safeN(row.gross)}" data-row="${gi}" data-field="gross" style="width:70px;color:var(--navy);font-weight:700"></td>
       <td class="calc-cell" data-label="Type"><select data-row="${gi}" data-field="salaryType" style="width:38px"><option value="S" ${row.salaryType==="S"?"selected":""}>S</option><option value="B" ${row.salaryType==="B"?"selected":""}>B</option></select></td>
       <td class="locked" data-label="Total Days" id="gm-td-${gi}">${c.totalDays==null?"—":fmtN(c.totalDays)}</td>
@@ -1677,7 +1692,7 @@ function renderMaster(){
       <td data-label="Emp ID"><input type="text" value="${escA(row.empId)}" data-row="${gi}" data-field="empId" style="width:88px;text-align:left;font-size:11px"></td>
       <td class="name-cell"><input type="text" value="${escA(row.name)}" data-row="${gi}" data-field="name"></td>
       <td data-label="Mobile (WhatsApp)"><input type="tel" value="${escA(row.phone)}" data-row="${gi}" data-field="phone" placeholder="9XXXXXXXXX" style="width:110px;text-align:left;font-size:11px"></td>
-      <td data-label="Gender"><select data-row="${gi}" data-field="gender" style="width:44px"><option ${row.gender==="M"?"selected":""}>M</option><option ${row.gender==="F"?"selected":""}>F</option></select></td>
+      <td data-label="Gender"><select data-row="${gi}" data-field="gender" style="width:44px"><option value="M" ${row.gender==="M"?"selected":""}>M</option><option value="F" ${row.gender==="F"?"selected":""}>F</option></select></td>
       <td data-label="Designation"><input type="text" value="${escA(row.designation)}" data-row="${gi}" data-field="designation" style="width:120px;text-align:left;font-size:11px"></td>
       <td data-label="Joining Date"><input type="date" value="${escA(row.joiningDate)}" data-row="${gi}" data-field="joiningDate" style="width:118px;font-size:11px"></td>
       <td class="calc-cell" data-label="Gross Salary"><input type="number" value="${safeN(row.gross)}" data-row="${gi}" data-field="gross" style="width:78px;color:var(--navy);font-weight:700"></td>
@@ -1787,7 +1802,7 @@ function updateBadges(){
   const gm=state.rows.filter(r=>r.firm==="GM").length;
   const set=(id,v)=>{const el=document.getElementById(id);if(el)el.textContent=v;};
   const m=state.meta.month,y=safeN(state.meta.year);
-  const advN=(state.advances||[]).filter(a=>advScheduled(a,m,y)>0).length;
+  const advN=(state.advances||[]).filter(a=>advTaken(a,m,y)>0).length;
   set("badge-att",state.rows.length);set("badge-master",gm);set("badge-adv",advN);
   set("badge-gm",gm);set("badge-slips",gm);set("badge-hr",gm);set("badge-reports",gm);
   const st=runStatus(curKey());
@@ -1836,8 +1851,8 @@ function importJSON(event){
   const file=event.target.files[0];if(!file)return;
   const reader=new FileReader();
   reader.onload=()=>{
-    if(stBusy())return;   /* Fix 2: another save started while the file was read */
-    try{const imp=JSON.parse(reader.result);if(!imp.meta||!Array.isArray(imp.rows))throw new Error("Invalid");state=normalizeState(imp);bindMeta();renderAttendance();renderAttSummary();renderValidation();updateBadges();updateHeaders();}
+    if(stBusy()||fnfWaiting())return;   /* Fix 2: another save started while the file was read */
+    try{const imp=JSON.parse(reader.result);if(!imp.meta||!Array.isArray(imp.rows))throw new Error("Invalid");state=normalizeState(imp);__pyAdvPend=null;__pyFnfPend=null;fnfRelink();bindMeta();renderAttendance();renderAttSummary();renderValidation();updateBadges();updateHeaders();}
     catch(e){toast("Invalid JSON file.");return;}
     pyCommit(null,null,ST_FAIL,"Saved ✓");
   };
@@ -1871,6 +1886,7 @@ function payrollRecoverySnapshot(title){
 async function resetAll(){
   if(stBusy())return;
   if(stGuardWrite())return;
+  if(fnfWaiting())return;
   const lockedKeys=Object.keys(state.runs||{}).filter(k=>isLocked(k));
   const nAdv=(state.advances||[]).length;
   if(!confirm("Reset ALL payroll data?\n• "+state.rows.length+" employee row(s)\n• "+nAdv+" advance voucher(s)\n• "+lockedKeys.length+" locked pay-run(s)\n\nA recovery copy is saved first. The Owner PIN is required."))return;
@@ -1878,7 +1894,7 @@ async function resetAll(){
   if(!await stReauth("Reset ALL payroll data ("+lockedKeys.length+" locked pay-run(s), "+nAdv+" advance voucher(s))"))return;
   if(stBusy())return;
   if(!payrollRecoverySnapshot("Payroll").ok){toast("Reset cancelled: a recovery copy could not be saved, so nothing was deleted.");return;}
-  localStorage.removeItem(STORAGE_KEY);state=normalizeState(defaultState());
+  localStorage.removeItem(STORAGE_KEY);state=normalizeState(defaultState());__pyAdvPend=null;__pyFnfPend=null;
   bindMeta();renderAttendance();renderAttSummary();renderValidation();updateBadges();updateHeaders();
   const gb=document.getElementById("gm-body");if(gb)gb.innerHTML="";
   const mb=document.getElementById("ms-body");if(mb)mb.innerHTML="";
@@ -2197,11 +2213,25 @@ function slipBindOnce(){
 }
 
 // ════════════════ ADVANCES MODULE ════════════════
+/* The start year follows the month: the next time that month comes. A year typed by hand is kept (createAdvance refuses a past one). */
+let advYearTyped=false,advFormFor="";
+function advMonthPick(){
+  const ye=document.getElementById("advYear");
+  if(!ye.value)advYearTyped=false;   /* emptied: follow the month again */
+  if(advYearTyped)return;
+  const m=document.getElementById("advMonth").value,y=safeN(state.meta.year);
+  ye.value=periodIdx(m,y)<periodIdx(state.meta.month,y)?y+1:y;
+}
 function fillAdvForm(){
   const sel=document.getElementById("advEmp"),rows=gmRows();
-  sel.innerHTML=rows.length?rows.map((r,li)=>{const gi=gmGlobalIdx(li);return `<option value="${gi}">${slipEsc(r.name||"(no name)")}${r.empId?" — "+slipEsc(r.empId):""}</option>`;}).join(""):`<option value="">No employees — add in Employee Master</option>`;
-  document.getElementById("advMonth").innerHTML=MONTHS.map(m=>`<option ${m===state.meta.month?"selected":""}>${m}</option>`).join("");
-  if(!document.getElementById("advYear").value)document.getElementById("advYear").value=safeN(state.meta.year);
+  /* a redraw keeps the chosen person (by row id, not by position), month and year while the open pay month is the same */
+  const same=advFormFor===curKey(),old=sel.options&&sel.options[sel.selectedIndex],rid=old?old.getAttribute("data-rid"):null;
+  const mon=same?document.getElementById("advMonth").value:state.meta.month;
+  sel.innerHTML=rows.length?rows.map((r,li)=>{const gi=gmGlobalIdx(li);return `<option value="${gi}" data-rid="${slipEsc(r.id+"|"+empKeyOf(r))}">${slipEsc(r.name||"(no name)")}${r.empId?" — "+slipEsc(r.empId):""}</option>`;}).join(""):`<option value="">No employees — add in Employee Master</option>`;
+  if(rid!==null)Array.prototype.some.call(sel.options,o=>{if(o.getAttribute("data-rid")!==rid)return false;sel.value=o.value;return true;});
+  document.getElementById("advMonth").innerHTML=MONTHS.map(m=>`<option value="${m}" ${m===(mon||state.meta.month)?"selected":""}>${m}</option>`).join("");
+  if(!same){advFormFor=curKey();advYearTyped=false;}
+  if(!same||!document.getElementById("advYear").value)advMonthPick();
   if(!document.getElementById("advDate").value)document.getElementById("advDate").value=stRealToday();
 }
 /* S10-F03: next number = highest number ever issued + 1. state.advSeq remembers numbers of deleted vouchers. */
@@ -2227,7 +2257,7 @@ function renderAdvances(){
   const list=(state.advances||[]).slice().sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)));
   const per=list.filter(a=>a.deductMonth===m&&safeN(a.deductYear)===y);
   const set=(id,v)=>{const el=document.getElementById(id);if(el)el.textContent=v;};
-  set("adv-hs-cnt",per.length);set("adv-hs-amt","₹"+fmtMoney(per.reduce((s,a)=>s+advScheduled(a,m,y),0),0));
+  set("adv-hs-cnt",per.length);set("adv-hs-amt","₹"+fmtMoney(per.reduce((s,a)=>s+advTaken(a,m,y),0),0));
   const body=document.getElementById("adv-body");
   if(!list.length){body.innerHTML=`<tr class="empty-row"><td colspan="14">No advance vouchers yet. Create one above when an employee takes an advance.</td></tr>`;return;}
   body.innerHTML=list.map(a=>{const rec=advRecoveredTotal(a),out=advOutstanding(a);return `<tr>
@@ -2237,7 +2267,7 @@ function renderAdvances(){
     <td style="text-align:left;padding-left:8px">${slipEsc(a.empName)}${a.empId?'<br><span style="font-size:11px;color:var(--gray-500)">'+slipEsc(a.empId)+'</span>':''}</td>
     <td style="text-align:right;font-weight:700;color:var(--orange)">${fmtMoney(a.amount,0)}</td>
     <td style="text-align:right;font-size:11px">${a.emi>0?fmtMoney(a.emi,0):"Full"}</td>
-    <td style="text-align:right;font-size:11px;color:var(--green)">${fmtMoney(rec,0)}</td>
+    <td style="text-align:right;font-size:11px;color:var(--green)">${fmtMoney(rec,0)}${advSettled(a)>0?'<br><span style="font-size:10px">F&amp;F '+fmtMoney(advSettled(a),0)+'</span>':''}</td>
     <td style="text-align:right;font-weight:700;font-size:11px;color:${out>0?'var(--red)':'var(--green)'}">${fmtMoney(out,0)}</td>
     <td style="font-size:11px">${slipEsc(a.mode||"Cash")}</td>
     <td style="font-size:11px">${slipEsc(a.refNo||"—")}</td>
@@ -2264,8 +2294,12 @@ function createAdvance(){
   if(amt<=0){toast("Enter a valid advance amount.");return;}
   const emiIn=safeN(document.getElementById("advEmi").value);
   if(emiIn<0){toast("Monthly recovery (EMI) cannot be negative.");return;}
+  const dm=document.getElementById("advMonth").value,dy=safeN(document.getElementById("advYear").value)||safeN(state.meta.year);
+  if(periodIdx(dm,dy)<periodIdx(state.meta.month,state.meta.year)){toast("Voucher not created: "+dm+" "+dy+" is before the open pay month ("+state.meta.month+" "+state.meta.year+"). Correct the month or the year.");return;}
   const capMsg=advCapProblem(row,amt,emiIn,document.getElementById("advMonth").value,safeN(document.getElementById("advYear").value)||safeN(state.meta.year));
   if(capMsg){toast(capMsg);return;}
+  const ahead=periodIdx(dm,dy)-periodIdx(state.meta.month,state.meta.year);
+  if(ahead>2&&!confirm("Recovery starts in "+dm+" "+dy+", "+ahead+" months after the open pay month ("+state.meta.month+" "+state.meta.year+"). Nothing is taken before that.\nContinue?"))return;
   const seq=advNextSeq();
   const v=normalizeAdvance({id:++state.nextId,voucherNo:advVoucherNo(seq),empId:row.empId,empName:row.name,
     amount:amt,emi:emiIn,
@@ -2288,6 +2322,7 @@ function advDone(v,advSig){
     if(__pyAdvPend&&__pyAdvPend.id===v.id)__pyAdvPend=null;
     document.getElementById("advAmt").value="";document.getElementById("advReason").value="";
     document.getElementById("advRef").value="";document.getElementById("advEmi").value="";
+    advFormFor="";fillAdvForm();
     var plan=v.emi>0?("₹"+fmtMoney(v.emi,0)+"/month (EMI) starting "+v.deductMonth+" "+v.deductYear+" until cleared"):("₹"+fmtMoney(v.amount,0)+" in full in "+v.deductMonth+" "+v.deductYear);
     toast("Voucher "+v.voucherNo+" created.\nRecovery: "+plan+".");
   });
@@ -2296,8 +2331,9 @@ async function delAdvance(id){
   if(stBusy())return;
   if(stGuardWrite())return;
   if(lockGuard())return;
+  if(fnfWaiting())return;
   const v=(state.advances||[]).find(a=>a.id===id);if(!v)return;
-  if(!confirm("Delete voucher "+v.voucherNo+" ("+v.empName+", ₹"+fmtMoney(v.amount,0)+")?\nThe salary for "+v.deductMonth+" "+v.deductYear+" will recalculate."))return;
+  if(!confirm((advSettled(v)>0?"This advance was recovered in a Full & Final settlement. A corrected settlement would no longer include it.\n\n":"")+"Delete voucher "+v.voucherNo+" ("+v.empName+", ₹"+fmtMoney(v.amount,0)+")?\nThe salary for "+v.deductMonth+" "+v.deductYear+" will recalculate."))return;
   if(!await stReauth('Delete advance voucher '+v.voucherNo))return;
   if(stBusy())return;
   state.advances=state.advances.filter(a=>a.id!==id);
@@ -2343,7 +2379,7 @@ function fmtNiceDate(d){if(!d)return "____________";const x=new Date(d);if(isNaN
 function renderHr(){
   const e=document.getElementById("hrEmp"),t=document.getElementById("hrType"),rows=gmRows();
   e.innerHTML=rows.length?rows.map((r,li)=>{const gi=gmGlobalIdx(li);return `<option value="${gi}">${slipEsc(r.name||"(no name)")}${r.empId?" — "+slipEsc(r.empId):""}</option>`;}).join(""):`<option value="">No employees — add in Employee Master</option>`;
-  if(!t.options.length)t.innerHTML=HR_LETTERS.map(x=>`<option>${slipEsc(x)}</option>`).join("");
+  if(!t.options.length)t.innerHTML=HR_LETTERS.map(x=>`<option value="${slipEsc(x)}">${slipEsc(x)}</option>`).join("");
   if(!document.getElementById("hrDate").value)document.getElementById("hrDate").value=stRealToday();
   hrPrefill();
   // Wave 11 P1-27: F&F card — ALL GM rows (a retired row is still in Master, just active===false;
@@ -2354,6 +2390,7 @@ function renderHr(){
     const prev=fe.value;
     fe.innerHTML=rows.length?rows.map((r,li)=>{const gi=gmGlobalIdx(li);const optionLabel=(r.name||"(no name)")+(r.empId?" — "+r.empId:"")+(r.active===false?" — retired":"");return `<option value="${gi}">${slipEsc(optionLabel)}</option>`;}).join(""):`<option value="">No employees — add in Employee Master</option>`;
     if(prev!==""&&Array.prototype.some.call(fe.options,o=>o.value===prev))fe.value=prev;
+    else if(prev===""&&fnfUnsaved()){const gi=state.rows.findIndex(r=>fnfWho(r)===__pyFnfPend.who);if(gi>=0)fe.value=String(gi);}   /* Payroll opened again: show the settlement that waits */
   }
   const fp=document.getElementById("fnfPeriod");
   if(fp)fp.textContent=state.meta.month+" "+state.meta.year;
@@ -2491,7 +2528,96 @@ async function hrWhatsApp(){
 // ATT_FEED_KEY sibling key). Records are write-once; re-print passes stored numbers verbatim.
 function fnfList(){try{const v=localStorage.getItem("payroll_fnf_v1");const a=v?JSON.parse(v):[];return Array.isArray(a)?a:[];}catch(e){return [];}}
 function fnfSave(rec){if(ST_READ_ONLY){stGuardWrite();return false;}try{const a=fnfList();a.unshift(rec);localStorage.setItem("payroll_fnf_v1",JSON.stringify(a));return true;}catch(e){toast("Could not save the F&F record.");return false;}}
-function fnfAdvOutstandingFor(row){let s=0;(state.advances||[]).forEach(a=>{if(advMatch(a,row))s+=advOutstanding(a);});return Math.round(s);}
+/* A saved settlement closes the advances it recovered: voucher.settled=[{fnf,who,period,amt,at}] sits beside the voucher,
+   so backup, restore, import and reset always carry both together. The settlement keeps the same list in rec.advances. */
+function fnfWho(row){return row.id+"|"+empKeyOf(row);}
+function fnfPeriod(){return state.meta.month+" "+safeN(state.meta.year);}
+/* How surely is settlement r of this person? 5-4: same Employee ID. 3-2: same name, no two different IDs. 1: only the same row, or the same name while the
+   settled row still exists: ask the owner. 0: another person. Two blank IDs prove nothing. The row is known when that settlement took an advance. */
+function fnfFit(r,row){
+  const t=x=>String(x||"").trim().toLowerCase(),i=t(r.empId),j=t(row.empId),n=t(r.name),m=t(row.name);
+  const rid=String(((r.advances||[])[0]||{}).who||"").split("|")[0],here=rid===String(row.id);
+  if(i&&i===j)return here?5:4;
+  if(n&&n===m&&!(i&&j))return here?3:i||j?0:rid&&gmRows().some(x=>String(x.id)===rid)?1:2;
+  return here&&(n===m||!(i&&j))?1:0;
+}
+function fnfChain(r){const a=fnfList(),c=[];while(r&&!c.some(x=>x.id===r.id)){c.push(r);const next=r.replaces;r=next?a.find(x=>x&&x.id===next):null;}return c;}
+/* Newest settlement in force for this person and month: {r, sure}. sure=false: only the owner can say. A row that fits better, or as well, keeps it. */
+function fnfFound(row){
+  const un=fnfUnsaved(),a=fnfList().filter(r=>r&&r.id!==un&&r.period===fnfPeriod());let ask=null;
+  for(const r of a){
+    if(a.some(x=>x.replaces===r.id))continue;
+    const c=fnfChain(r),fit=x=>Math.max(...c.map(q=>fnfFit(q,x))),s=fit(row);
+    if(!s||gmRows().some(x=>x!==row&&(s>1?fit(x)>=s:fit(x)>1)))continue;
+    if(s>1)return {r,sure:true};
+    if(!ask)ask={r,sure:false};
+  }
+  return ask;
+}
+let fnfYes="";   /* the owner said: this settlement and this row are the same person */
+function fnfPrior(row){const f=fnfFound(row);return f&&(f.sure||fnfYes===f.r.id+"|"+fnfWho(row))?f.r:null;}
+/* The figures if the owner says yes (same person) or no. */
+function fnfComposeAs(gi,r){const was=fnfYes;fnfYes=r?r.id+"|"+fnfWho(state.rows[gi]):"";try{return fnfCompose(gi);}finally{fnfYes=was;}}
+function fnfCall(r){return (r.name||"(no name)")+(r.empId?" (ID "+r.empId+")":" (no ID)");}
+function fnfNetText(n){return n<0?"₹"+slipINR(-n)+" to recover from the employee":"₹"+slipINR(n);}
+/* Attendance is per row and is emptied by Close Month, so a corrected settlement can compute another salary than the saved one. net: both nets when they differ;
+   pay: salary and overtime of both when those differ. Only text: the owner decides. C without a net: the pay only. */
+function fnfDiff(r,C){
+  const own=x=>{const e=x.earnings||[];return e.filter((y,i)=>i===0||(i===1&&/^Overtime \(.* OT day/.test(String(y&&y.label))));},sum=l=>l.map(y=>Math.round(safeN(y.amt))).join("|"),
+    say=l=>l.map(y=>y.label+" ₹"+slipINR(y.amt)).join(" + ")||"none",a=own(r),b=own(C);
+  return {net:C.net===undefined||Math.round(safeN(r.net))===C.net?"":" The net changes. Saved paper: "+fnfNetText(safeN(r.net))+". New paper: "+fnfNetText(C.net)+".",
+    pay:sum(a)===sum(b)?"":" The salary or overtime is not the same. Saved paper: "+say(a)+". "+(C.net===undefined?"That row now: ":"New paper: ")+say(b)+"."};
+}
+const FNF_ATT=" Close Month empties the attendance, and every row has its own. If nothing really changed, do not make a new paper from these figures: first enter the same absences, overtime and salary as before.";
+/* Which closures does a new settlement of this person and month take over? Those of the settlement it replaces (and of the ones that one replaced).
+   When the list is lost (restore), those written for the same row and month. */
+function fnfOwn(row){
+  const who=fnfWho(row),one=gmRows().filter(r=>fnfWho(r)===who).length===1,ids=fnfChain(fnfPrior(row)).map(r=>r.id);
+  return e=>ids.includes(e.fnf)||(one&&e.who===who&&e.period===fnfPeriod());
+}
+function fnfAdvLines(row){   // amt = on this paper; own = the part closed by the settlement this one replaces: charged again, counted once
+  const who=fnfWho(row),mine=fnfOwn(row),p=fnfPrior(row),out=[];
+  (state.advances||[]).forEach(v=>{
+    const own=advSettled(v,mine);
+    if(!advMatch(v,row)&&!(own>0)&&!(p&&advMatch(v,p)&&!gmRows().some(r=>advMatch(v,r))))return;   /* the last: written under the name or ID this person had before */
+    const amt=advOutstanding(v)+own;
+    if(amt>0)out.push({id:v.id,voucherNo:v.voucherNo,createdAt:v.createdAt,who,amt,own});
+  });
+  return out;
+}
+/* Advance closed by a settlement of another month or person: {amt, months} */
+function fnfElse(row){
+  const mine=fnfOwn(row),other=e=>!mine(e),months=[];let amt=0;
+  (state.advances||[]).forEach(v=>{
+    if(!advMatch(v,row))return;
+    const x=advSettled(v,other);if(!(x>0))return;
+    amt+=x;v.settled.forEach(e=>{if(other(e)&&!months.includes(e.period))months.push(e.period);});
+  });
+  return {amt:Math.round(amt),months:months.join(", ")};
+}
+function fnfClose(rec){(rec.advances||[]).forEach(a=>{
+  const v=(state.advances||[]).find(x=>x.id===a.id&&x.voucherNo===a.voucherNo&&x.createdAt===a.createdAt);
+  if(v&&safeN(a.now)!==0&&!(v.settled||[]).some(e=>e.fnf===rec.id))v.settled=(v.settled||[]).concat({fnf:rec.id,who:a.who,period:rec.period,amt:safeN(a.now),at:rec.generatedAt});
+});}
+function fnfUnclose(id){(state.advances||[]).forEach(v=>{if(!v.settled)return;v.settled=v.settled.filter(e=>e.fnf!==id);if(!v.settled.length)delete v.settled;});}
+function fnfUnlist(id){try{localStorage.setItem("payroll_fnf_v1",JSON.stringify(fnfList().filter(r=>!r||r.id!==id)));return true;}catch(e){return false;}}
+/* Take back a settlement that was never saved or issued: first the vouchers, then the list. If a write fails, it stays as it was. */
+function fnfTakeBack(id){
+  const old=fnfList().find(r=>r&&r.id===id);
+  fnfUnclose(id);
+  if(saveState('w')&&fnfUnlist(id))return true;
+  if(old)fnfClose(old);
+  return false;
+}
+/* Payroll can be left and opened again before a settlement is really saved: the open app (not the storage) remembers it. */
+function fnfMark(){try{if(window.parent!==window)window.parent.__pyFnfWait=fnfUnsaved()?JSON.stringify(__pyFnfPend):"";}catch(e){}}
+function fnfResume(){
+  if(__pyFnfPend)return;
+  try{const p=JSON.parse(window.parent.__pyFnfWait||"null");if(p&&fnfList().some(r=>r&&r.id===p.id)){p.seq=PY_SEQ;__pyFnfPend=p;}}catch(e){}
+}
+/* Vouchers loaded from an older copy (import, restore, demo seed, stop between the two writes): close again what the saved settlements list. */
+function fnfRelink(){fnfList().forEach(r=>{if(r&&Array.isArray(r.advances))fnfClose(r);});}
+function fnfWaiting(){if(!fnfUnsaved())return false;toast("A settlement is not saved yet. Open Letters and press Generate again first.");return true;}
 function fnfAssemble(gi){
   const row=state.rows[gi]; if(!row) return null;
   const c=gmComputed(row);                       // locked month ⇒ frozen snapshot, draft ⇒ live calc
@@ -2501,9 +2627,9 @@ function fnfAssemble(gi){
   if(safeN(c.pt)>0)     recoveries.push({label:"Professional Tax",amt:Math.round(c.pt)});
   if(safeN(c.pfEE)>0)   recoveries.push({label:"PF (Employee)",amt:Math.round(c.pfEE)});
   if(safeN(c.esicEE)>0) recoveries.push({label:"ESIC (Employee)",amt:Math.round(c.esicEE)});
-  const advOut=fnfAdvOutstandingFor(row);
+  const advances=fnfAdvLines(row),advOut=Math.round(advances.reduce((s,a)=>s+a.amt,0));
   if(advOut>0) recoveries.push({label:"Advance outstanding (all vouchers, full recovery)",amt:advOut});
-  return {row,c,earnings,recoveries};
+  return {row,c,earnings,recoveries,advances};
 }
 // Up to 4 manual +/- adjustment slots. Blank label or 0 amount ⇒ ignored.
 function fnfAddManual(){
@@ -2513,7 +2639,7 @@ function fnfAddManual(){
   div.className="fnf-mrow";
   div.style.cssText="display:grid;grid-template-columns:minmax(160px,2fr) minmax(110px,1fr) minmax(100px,1fr);gap:8px;margin-top:8px;align-items:center";
   div.innerHTML='<input type="text" class="fnf-mlabel" placeholder="Adjustment label (e.g. Leave encashment / Uniform recovery)" style="width:100%;padding:9px;border:1.5px solid var(--g300);border-radius:8px" oninput="renderFnfPreview()">'
-    +'<select class="fnf-mkind" style="width:100%;padding:9px;border:1.5px solid var(--g300);border-radius:8px" onchange="renderFnfPreview()"><option>Addition</option><option>Deduction</option></select>'
+    +'<select class="fnf-mkind" style="width:100%;padding:9px;border:1.5px solid var(--g300);border-radius:8px" onchange="renderFnfPreview()"><option value="Addition">Addition</option><option value="Deduction">Deduction</option></select>'
     +'<input type="number" class="fnf-mamt" min="0" step="1" placeholder="₹ amount" style="width:100%;padding:9px;border:1.5px solid var(--g300);border-radius:8px" oninput="renderFnfPreview()">';
   wrap.appendChild(div);
 }
@@ -2541,11 +2667,72 @@ function fnfCompose(gi){
   const adj=fnfManualAdjustments();
   const earnings=A.earnings.concat(adj.add), recoveries=A.recoveries.concat(adj.ded);
   const totEarn=earnings.reduce((s,x)=>s+x.amt,0), totRec=recoveries.reduce((s,x)=>s+x.amt,0);
-  return {row:A.row,c:A.c,earnings,recoveries,totEarn,totRec,net:totEarn-totRec};
+  /* Closed is only what the dues cover after the other recoveries, oldest voucher first. The rest was not received: it stays open. */
+  const net=totEarn-totRec;
+  let left=net<0?Math.max(0,totEarn-(totRec-Math.round(A.advances.reduce((s,a)=>s+a.amt,0)))):Infinity,short=0;
+  const advances=A.advances.map(({own,...a})=>{const take=Math.min(a.amt,left);left-=take;short+=a.amt-take;return {...a,now:Math.round((take-own)*100)/100};});
+  return {row:A.row,c:A.c,advances,short,earnings,recoveries,totEarn,totRec,net};
+}
+/* Adjustment rows belong to one person. Another person selected, by any way: empty them. Returns true when typed rows were removed. */
+let fnfRowsFor=null;
+function fnfFormRows(){return Array.prototype.map.call(document.querySelectorAll("#fnfManualRows .fnf-mrow"),d=>[".fnf-mlabel",".fnf-mkind",".fnf-mamt"].map(q=>String((d.querySelector(q)||{}).value||"")));}
+/* This person's settlement waits for its save: put back what was typed for it, so Generate saves that same record. */
+function fnfFormBack(who){
+  const p=__pyFnfPend;if(!fnfUnsaved()||!p.form||p.who!==who||p.period!==fnfPeriod())return false;
+  const wrap=document.getElementById("fnfManualRows"),fl=document.getElementById("fnfLastDay");
+  if(wrap)p.form.rows.forEach(x=>{fnfAddManual();const all=wrap.querySelectorAll(".fnf-mrow"),d=all[all.length-1];[".fnf-mlabel",".fnf-mkind",".fnf-mamt"].forEach((q,i)=>{d.querySelector(q).value=x[i];});});
+  if(fl)fl.value=p.form.day;
+  fnfYes=p.form.yes;
+  return true;
+}
+function fnfRowsOwner(){
+  const gi=fnfSelectedGi(),k=gi<0?"":fnfWho(state.rows[gi]),came=fnfRowsFor!==k,other=fnfRowsFor!==null&&came;
+  fnfRowsFor=k;
+  if(!other)return came&&fnfFormBack(k);
+  const wrap=document.getElementById("fnfManualRows"),val=(d,q)=>String((d.querySelector(q)||{}).value||"").trim();
+  let had=false;   /* also a row with only a label or only an amount */
+  document.querySelectorAll("#fnfManualRows .fnf-mrow").forEach(d=>{if(val(d,".fnf-mlabel")||val(d,".fnf-mamt"))had=true;});
+  if(wrap)wrap.innerHTML="";
+  const back=fnfFormBack(k);
+  if(!had)return back;
+  toast("Adjustment rows cleared: another employee was chosen.");
+  return true;
+}
+/* Saved settlements of this month that no employee has by name and ID any more (both changed, or the row was deleted): nobody can tell whose they are, so they are
+   shown. An ID now used under another name does not hide the paper from a row that has its name. The row it was made on always sees it: when Payroll opens, the app
+   adds people of the central Employee Master who are missing here, so the old name and ID can be back on a new row. Replaced ones, and the one the page asks about itself, are left out. */
+function fnfStray(row,f){
+  const t=x=>String(x||"").trim().toLowerCase(),un=fnfUnsaved(),a=fnfList().filter(r=>r&&r.id!==un&&r.period===fnfPeriod());
+  return a.filter(r=>{
+    if((f&&f.r.id===r.id)||a.some(x=>x.replaces===r.id))return false;
+    const c=fnfChain(r);
+    return c.some(q=>String(((q.advances||[])[0]||{}).who||"").split("|")[0]===String(row.id))||!gmRows().some(x=>c.some(q=>fnfFit(q,x)>1)&&(t(row.name)!==t(r.name)||t(x.name)===t(r.name)));
+  });
+}
+function fnfNotes(gi,C){
+  const short=C?C.short:0,diff=(r,x)=>{const d=x?fnfDiff(r,x):{net:"",pay:""};return d.net+d.pay+(d.pay?FNF_ATT:"");},row=state.rows[gi],n=[],p=fnfPrior(row),f=fnfFound(row),pend=fnfUnsaved()?__pyFnfPend:null,mine=(state.advances||[]).filter(v=>advMatch(v,row));
+  if(pend&&pend.who===fnfWho(row))n.push("The settlement of "+pend.name+", "+pend.period+", net "+fnfNetText(pend.net)+", is NOT SAVED YET. Generate with the same figures saves that one again. With other figures it asks first.");
+  if(f&&!p)n.push("A settlement of "+fnfCall(f.r)+" for this month is already saved ("+fmtNiceDate(f.r.generatedAt)+"). Generate asks: is "+fnfCall(row)+" the same person as "+fnfCall(f.r)+"? If yes, it is replaced and its advance is included again: net "+fnfNetText(fnfComposeAs(gi,f.r).net)+". If no, the figures below are used."+diff(f.r,fnfComposeAs(gi,f.r)));
+  if(p)n.push("A settlement of "+fnfCall(p)+" for this month is already saved ("+fmtNiceDate(p.generatedAt)+"). To print it, use Re-print. Generate makes a corrected one that REPLACES it; its advances are included again and counted once."+diff(p,C));
+  fnfStray(row,f).forEach(r=>{
+    const adv=(r.recoveries||[]).filter(x=>/^Advance outstanding/.test(String(x&&x.label))).reduce((s,x)=>s+safeN(x.amt),0);
+    const back=gmRows().find(x=>{const g=x!==row&&fnfFound(x);return g&&g.sure&&g.r.id===r.id&&String(x.name||"").trim().toLowerCase()===String(r.name||"").trim().toLowerCase();});
+    n.push("A settlement of "+fnfCall(r)+" for this month is already saved: net "+fnfNetText(safeN(r.net))+(adv>0?", with an advance of ₹"+slipINR(adv)+" on it":"")+". "+(back?"It was made on this row, before the name and ID were changed":"No employee has that name and ID now")+". If "+fnfCall(row)+" is the same person, do not pay a second paper: "+(back?"choose "+fnfCall(back)+" in the list instead, and Generate there replaces the saved one. That row has its own attendance: check the absences, overtime and salary there first."+fnfDiff(r,fnfAssemble(state.rows.indexOf(back))).pay:"put back the "+(r.empId?"Employee ID "+r.empId:"name "+r.name+", with no Employee ID,")+" in Employee Master first, then Generate replaces the saved one.")+" If it is another person, go on.");
+  });
+  if(short>=1)n.push("₹"+slipINR(Math.round(short))+" of the advance is more than the dues. It stays open in Advances. When the employee pays, make a corrected settlement for this month with an Addition row \"Cash received\". Enter the TOTAL received so far, not only the last payment.");
+  if(fnfElse(row).amt>0)n.push("Advances closed by another settlement are not included here.");
+  if(fnfList().some(r=>r&&!Array.isArray(r.advances)&&empKeyOf(r)===empKeyOf(row)&&(r.recoveries||[]).some(x=>/^Advance outstanding/.test(String(x&&x.label)))))n.push("An older settlement of this employee took advances but did not note which. Check that they are not taken twice.");
+  const o=mine.find(v=>v.empName&&String(v.empName).trim().toLowerCase()!==String(row.name||"").trim().toLowerCase()&&advOutstanding(v)+advSettled(v)>0);
+  if(o)n.push("Voucher "+o.voucherNo+" was given to "+o.empName+", with the same Employee ID. If that is another person, give this employee an own Employee ID first.");
+  const lost=(state.advances||[]).filter(v=>advOutstanding(v)>0&&!gmRows().some(r=>advMatch(v,r)));
+  if(lost.length)n.push("Open advance that fits no employee now: "+lost.map(v=>v.voucherNo+", "+(v.empName||v.empId)+", ₹"+slipINR(advOutstanding(v))).join("; ")+". Was the name or ID of this employee changed? Then change it back before the settlement, or the advance is missed.");
+  if(mine.some(v=>gmRows().filter(r=>advMatch(v,r)).length>1))n.push("An advance here fits more than one employee (same name or ID). Check whose it is.");
+  return n.map(t=>'<div style="background:var(--orange-bg);border-left:4px solid var(--orange);padding:8px 10px;border-radius:8px;color:var(--amber);font-size:12px;margin-top:10px">'+slipEsc(t)+'</div>').join("");
 }
 function renderFnfPreview(){
   const warn=document.getElementById("fnfWarn"), auto=document.getElementById("fnfAutoRows"), netEl=document.getElementById("fnfNet");
   if(!auto||!netEl)return;
+  fnfRowsOwner();
   const gi=fnfSelectedGi();
   if(gi<0){if(warn)warn.innerHTML="";auto.innerHTML="";netEl.innerHTML="";return;}
   // Non-blocking: settlements are often prepared before the Master toggle is flipped. Never auto-retires.
@@ -2553,6 +2740,7 @@ function renderFnfPreview(){
     ?'<div style="background:var(--orange-bg);border-left:4px solid var(--orange);padding:8px 10px;border-radius:8px;color:var(--amber);font-size:12px;margin-top:10px">Note: this employee is still Active — F&amp;F is normally for retiring staff. Untick Active in Employee Master when they exit.</div>'
     :"";
   const C=fnfCompose(gi);
+  if(warn)warn.innerHTML+=fnfNotes(gi,C);
   if(!C){auto.innerHTML="";netEl.innerHTML="";return;}
   const line=(x,sign)=>'<div style="display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:3px 0;border-bottom:1px dashed var(--g300)"><span>'+slipEsc(x.label)+'</span><span style="font-weight:700;white-space:nowrap">'+sign+'₹ '+slipINR(x.amt)+'</span></div>';
   auto.innerHTML='<div style="font-size:11px;font-weight:700;color:var(--g600)">EARNINGS / DUES</div>'
@@ -2565,51 +2753,77 @@ function renderFnfPreview(){
 }
 async function fnfGenerate(){
   if(stBusy())return;
+  if(fnfRowsOwner()){renderFnfPreview();return;}   /* the figures just changed: let the owner see them first */
   const gi=fnfSelectedGi();
   if(gi<0){toast("Select an employee first.");return;}
-  const A=fnfCompose(gi);
+  let A=fnfCompose(gi);
   if(!A){toast("Select an employee first.");return;}
   if(!(A.c.totalDays>0)){toast("No computable salary for the current period (check total days / gross).");return;}
-  if(!await stReauth('Issue a FULL & FINAL settlement — this cannot be undone'))return;
-  if(stBusy())return;
+  const who=fnfWho(A.row),lastDay=(document.getElementById("fnfLastDay")||{}).value||stRealToday();
   /* Fix 2: same employee and figures again after a failed save = save again and re-open the same record (no second F&F) */
-  var fnfSig=[gi,A.row.empId||"",A.row.name||"",A.net,A.totEarn,A.totRec,(document.getElementById("fnfLastDay")||{}).value||"",state.meta.month,state.meta.year].join("|");
-  if(__pyFnfPend&&__pyFnfPend.sig===fnfSig){var old=fnfList().filter(function(r){return r&&r.id===__pyFnfPend.id;})[0];if(old){fnfDone(old,fnfSig);return;}__pyFnfPend=null;}
+  const sig=()=>JSON.stringify([who,lastDay,fnfPeriod(),A.earnings,A.recoveries]);
+  const pend=__pyFnfPend,found=fnfFound(A.row),same=()=>!!(pend&&pend.sig===sig());
+  if(pend&&!pend.ok&&pend.who!==who&&state.rows.some(r=>fnfWho(r)===pend.who)){toast("The settlement of "+pend.name+" is not saved yet. Choose "+pend.name+" and press Generate again first.");return;}
+  let asked=false;
+  if(!same()&&found&&!found.sure){   /* only the owner knows; asked on a past date too, because the paper depends on it */
+    const y=fnfComposeAs(gi,found.r),n=fnfComposeAs(gi,null),me=fnfCall(A.row),him=fnfCall(found.r);
+    asked=confirm("Is "+me+" the same person as "+him+"?\nA settlement of "+him+" for "+fnfPeriod()+" is already saved.\n\nOK = yes, the same person. The new paper REPLACES it and includes its advance again: net "+fnfNetText(y.net)+"."+fnfDiff(found.r,y).net+" Take back the old paper.\n\nCancel = no, another person. A separate settlement is made for "+me+": net "+fnfNetText(n.net)+". The settlement of "+him+" does not change.");
+    fnfYes=asked?found.r.id+"|"+who:"";
+    A=asked?y:n;
+  }
+  const fnfSig=sig(),again=same(),form={rows:fnfFormRows(),day:lastDay,yes:fnfYes};
+  if(pend&&!pend.ok&&!again&&!ST_READ_ONLY&&!confirm("The settlement of "+pend.name+", "+pend.period+", net "+fnfNetText(pend.net)+", is not saved yet.\nThis one for "+(A.row.name||A.row.empId)+", "+fnfPeriod()+", net "+fnfNetText(A.net)+", takes its place.\nContinue?")){fnfYes=pend.form.yes;return;}
+  const prior=again?null:fnfPrior(A.row);
+  const other=again||prior?null:fnfElse(A.row);
+  const alias=prior&&!asked&&String(prior.name||"").trim().toLowerCase()!==String(A.row.name||"").trim().toLowerCase();
+  const d=prior?fnfDiff(prior,A):{net:"",pay:""},changed=d.net||d.pay?"\n"+(d.net+d.pay+(d.pay?FNF_ATT:"")).trim()+"\n":"";   /* say it in the question: the new paper would pay other money */
+  if(alias&&!ST_READ_ONLY){
+    if(!confirm("Is "+fnfCall(A.row)+" the same person as "+fnfCall(prior)+"?\nA settlement of "+fnfCall(prior)+" for "+fnfPeriod()+" is already saved.\n\nOK = yes. The new one REPLACES it. Take back the old paper.\n"+changed+"\nCancel = no. No paper is made.")){toast("No settlement made. If "+(A.row.name||"this")+" is another person, give an own Employee ID in Employee Master first.");return;}
+  }else if(prior&&(!asked||d.pay)&&!ST_READ_ONLY&&!confirm("A settlement for "+(prior.name||prior.empId)+", "+fnfPeriod()+" is already saved.\nThe new one REPLACES it. Take back the old paper.\n"+changed+"Continue?")){if(asked)fnfYes=pend&&!pend.ok?pend.form.yes:"";return;}   /* after "same person" asked again only when the pay changed: Cancel there meant another person, not stop */
+  if(other&&other.amt>0&&!ST_READ_ONLY&&!confirm("₹"+slipINR(other.amt)+" of the advance was already taken in another settlement ("+other.months+"). It is not on this paper for "+fnfPeriod()+".\nDo not use this paper in place of that one.\nContinue?"))return;
+  if(!await stReauth('Issue a FULL & FINAL settlement — this cannot be undone')||stBusy()){if(!again)fnfYes=pend&&!pend.ok?pend.form.yes:"";return;}   /* not issued: the next Generate asks again */
+  if(again){const old=fnfList().find(r=>r&&r.id===pend.id);if(old){fnfDone(old,fnfSig,who,form);return;}}
   const rec={id:"FNF"+Date.now(),empId:A.row.empId||"",name:A.row.name||"",designation:A.row.designation||"",
-    period:state.meta.month+" "+state.meta.year,lastDay:(document.getElementById("fnfLastDay")||{}).value||stRealToday(),
+    period:fnfPeriod(),lastDay:lastDay,
     earnings:A.earnings,recoveries:A.recoveries,totEarn:A.totEarn,totRec:A.totRec,net:A.net,
     netWords:(typeof slipWords==="function")?slipWords(Math.abs(A.net)):String(A.net),
     ref:"GM/FNF/"+safeN(state.meta.year)+"/"+String(A.row.empId||A.row.name||"X").replace(/[^A-Za-z0-9]/g,"").slice(0,8).toUpperCase(),
-    generatedAt:new Date().toISOString(),generatedBy:String(state.meta.signatory||"Owner"),status:"final"};
-  if(!fnfSave(rec)){fnfOpenPdf(rec);renderFnfHistory();return;}   // best-effort; the PDF still opens when read-only-past blocks the save (nothing is claimed saved)
+    generatedAt:new Date().toISOString(),generatedBy:String(state.meta.signatory||"Owner"),status:"final",
+    ...(A.advances.length?{advances:A.advances}:{}),...(prior?{replaces:prior.id}:{})};
+  if(ST_READ_ONLY){fnfSave(rec);fnfOpenPdf(rec);return;}   // past date: nothing is stored and no advance is closed (the PDF still opens, as before)
+  if(pend&&!pend.ok&&!fnfTakeBack(pend.id)){stSay(PY_FNF_FAIL);pyChip('fail');renderFnfHistory();return;}   /* never saved, never issued: the changed figures take its place */
+  __pyFnfPend=null;fnfMark();
+  let ok=fnfSave(rec);
+  if(ok){fnfClose(rec);ok=saveState('w');if(!ok){fnfUnclose(rec.id);fnfUnlist(rec.id);}}
+  if(!ok){stSay(PY_FNF_FAIL);pyChip('fail');renderFnfHistory();return;}
+  fnfDone(rec,fnfSig,who,form);
   renderFnfHistory();
-  fnfDone(rec,fnfSig);
 }
-/* Fix 2: the record is written and listed at once; the PDF opens after the real save answers (also on a failure, after the failure text). */
-function fnfDone(rec,fnfSig){
-  __pyFnfPend={seq:PY_SEQ,id:rec.id,sig:fnfSig};
-  if(!stWill()){pyDurable(++PY_SEQ);fnfOpenPdf(rec);return;}
-  var seq=++PY_SEQ;
-  /* M1: the settlement PDF opens ONLY after the record is really saved. On a failure: the failure text, no PDF; Generate again (same figures) saves the same record again. */
-  stSaved(function(){pyDurable(seq);if(__pyFnfPend&&__pyFnfPend.id===rec.id)__pyFnfPend=null;fnfOpenPdf(rec);},null,PY_FNF_FAIL);
+/* Fix 2: the record and the closed advances are written together; both count, and the PDF opens, only after the real save answered true.
+   On a failure: the failure text, no PDF, advances still open; Generate again (same figures) saves the same record again. */
+function fnfDone(rec,fnfSig,who,form){
+  __pyFnfPend={seq:PY_SEQ,id:rec.id,sig:fnfSig,who:who,name:rec.name||rec.empId,period:rec.period,net:rec.net,form:form,ok:!!(__pyFnfPend&&__pyFnfPend.id===rec.id&&__pyFnfPend.ok)};fnfMark();
+  pyWait(function(){if(__pyFnfPend&&__pyFnfPend.id===rec.id)__pyFnfPend=null;updateBadges();renderFnfPreview();renderFnfHistory();fnfOpenPdf(rec);},null,PY_FNF_FAIL);
 }
 function fnfOpenPdf(rec){
+  rec={...rec};delete rec.advances;delete rec.replaces;   /* the report message keeps its agreed fields */
   if(window.parent&&window.parent!==window){window.parent.postMessage({type:'ST_REPORT',reportType:'fnfSettlement',opts:{fnf:rec}},SaagarModuleRuntime.targetOrigin);return;}
   if(SaagarModuleBridge.report&&SaagarModuleBridge.report.preview){SaagarModuleBridge.report.preview('fnfSettlement',{fnf:rec});return;}
   toast("Report engine unavailable on this build.");
 }
 // Re-print uses the STORED record verbatim — later salary/advance edits never alter an issued F&F.
-function fnfReprint(i){const a=fnfList();if(a[i])fnfOpenPdf(a[i]);}
+function fnfReprint(i){const a=fnfList();if(!a[i])return;if(a[i].id===fnfUnsaved()){fnfWaiting();return;}fnfOpenPdf(a[i]);}
 function renderFnfHistory(){
   const el=document.getElementById("fnf-history"); if(!el)return;
   const a=fnfList();
+  const un=fnfUnsaved();
   if(!a.length){el.innerHTML="";return;}
   el.innerHTML='<div style="font-size:11px;font-weight:700;color:var(--g600);margin-bottom:6px">SAVED SETTLEMENTS ('+a.length+')</div>'
     +a.map((r,i)=>{
       const net=safeN(r.net);
       const netTxt=net<0?"−₹ "+slipINR(Math.abs(net))+" (recoverable)":"₹ "+slipINR(net);
       return '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--g300);font-size:12px;flex-wrap:wrap">'
-        +'<span><b>'+slipEsc(r.name||"—")+'</b> · '+slipEsc(r.period||"")+' · '+netTxt+' · '+slipEsc(fmtNiceDate(r.generatedAt))+' · by '+slipEsc(r.generatedBy||"")+'</span>'
+        +'<span><b>'+slipEsc(r.name||"—")+'</b> · '+slipEsc(r.period||"")+' · '+netTxt+' · '+slipEsc(fmtNiceDate(r.generatedAt))+' · by '+slipEsc(r.generatedBy||"")+(r.id===un?' · <b>NOT SAVED YET</b>':a.some(x=>x&&x.id!==un&&x.replaces===r.id)?' · <b>REPLACED</b>':'')+'</span>'
         +'<button class="btn" onclick="fnfReprint('+i+')">📄 Re-print</button></div>';
     }).join("");
 }
@@ -2804,6 +3018,7 @@ function setRunStatus(status){
 async function lockRun(){
   if(stBusy())return;
   if(stGuardWrite())return;
+  if(fnfWaiting())return;
   const k=curKey(),run=ensureRun(k);
   if(run.status==="locked"&&__pyLockPend&&__pyLockPend.k===k){lockDone(k,state.meta.month,safeN(state.meta.year));return;}   /* Fix 2: locked but not saved yet: save again */
   if(run.status==="locked"){toast("Already locked.");return;}
@@ -2826,7 +3041,7 @@ async function lockRun(){
     statTotals.emp++; statTotals.pt+=safeN(c.pt); statTotals.pfEE+=safeN(c.pfEE);
     statTotals.pfER+=safeN(c.pfEmpr); statTotals.esEE+=safeN(c.esicEE);
     statTotals.esER+=safeN(c.esicEmpr); statTotals.net+=safeN(c.finalPay);});
-  (state.advances||[]).forEach(v=>{ const amt=advScheduled(v,cm,cy); if(amt>0) advRecovered[v.id]=(advRecovered[v.id]||0)+amt; });
+  (state.advances||[]).forEach(v=>{ const amt=advTaken(v,cm,cy); if(amt>0) advRecovered[v.id]=(advRecovered[v.id]||0)+amt; });
   state.runs[k]={status:"locked",
     preparedBy:document.getElementById("apPrepared").value||"",
     checkedBy:document.getElementById("apChecked").value||"",
@@ -2846,9 +3061,11 @@ function lockDone(k,cm,cy){
 async function unlockRun(){
   if(stBusy())return;
   if(stGuardWrite())return;
+  if(fnfWaiting())return;
   const k=curKey(),run=getRun(k);
   if(!run||run.status!=="locked"){toast("This pay-run is not locked.");return;}
-  if(!confirm("Unlock "+state.meta.month+" "+state.meta.year+"?\nThe salary snapshot and recorded advance recoveries for THIS month will be cleared and figures will recompute live."))return;
+  const left=gmRows().filter(r=>r.active===false&&run.snapshot&&run.snapshot[empKeyOf(r)]).map(r=>r.name||r.empId);
+  if(!confirm("Unlock "+state.meta.month+" "+state.meta.year+"?\nThe salary snapshot and recorded advance recoveries for THIS month will be cleared and figures will recompute live."+(left.length?"\n\nNot Active now: "+left.join(", ")+". Tick Active before you lock again, or their pay and advance recovery for this month are lost from the record.":"")))return;
   if(!await stReauth('Unlock the pay-run and DISCARD the frozen snapshot'))return;
   if(stBusy())return;
   if(__pyLockPend&&__pyLockPend.k===k)__pyLockPend=null;
@@ -2859,6 +3076,7 @@ async function unlockRun(){
 async function closeMonth(){
   if(stBusy())return;
   if(stGuardWrite())return;
+  if(fnfWaiting())return;
   const k=curKey(),run=getRun(k);
   if(!run||run.status!=="locked"){toast("Lock the current pay-run before closing the month.");return;}
   const idx=MONTHS.indexOf(state.meta.month);

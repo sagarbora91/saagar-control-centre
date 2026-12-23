@@ -12,11 +12,11 @@ test('modular capability delta ledger exactly matches the frozen A3 comparison',
   const recorded = JSON.parse(fs.readFileSync(path.join(root, LEDGER_PATH), 'utf8'));
   assert.deepEqual(recorded, expected);
   assert.equal(recorded.baseline.capabilities, 655);
-  assert.equal(recorded.current.capabilities, 767);
-  assert.equal(recorded.summary.added, 464);
+  assert.equal(recorded.current.capabilities, 769);
+  assert.equal(recorded.summary.added, 466);
   assert.equal(recorded.summary.removed, 352);
   assert.equal(recorded.summary.changed, 67);
-  assert.equal(recorded.summary.capabilityApprovalsRequired, 883);
+  assert.equal(recorded.summary.capabilityApprovalsRequired, 885);
   assert.equal(recorded.summary.handlerBodyHashOnly, 42);
   assert.equal(recorded.summary.bindingStructureChanged, 3);
   assert.equal(recorded.summary.changedFailurePostures, 22);
