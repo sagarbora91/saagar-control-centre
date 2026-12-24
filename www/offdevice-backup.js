@@ -7,6 +7,8 @@
 
   var CONFIG_KEY = 'st_v2_offdevice_backup_config_v1';
   var FAILURE_HOURS = 36;
+  var MAX_FILE = 64 * 1024 * 1024;   // Restore refuses a bigger file, so a bigger one is never sent
+  var PIECE = 3 * 1024 * 1024;       // bytes per bridge call (one big write closes the app); a multiple of 3 for base64
   var inFlight = null;
 
   function nowIso() { return new Date().toISOString(); }
@@ -60,10 +62,17 @@
     total += Array.isArray(payload.evidence) ? payload.evidence.length : 0;
     return total;
   }
-  function utf8Base64(text) {
-    var bytes = new TextEncoder().encode(String(text)), binary = '', chunk = 0x8000;
+  function base64(bytes) {
+    var binary = '', chunk = 0x8000;
     for (var i = 0; i < bytes.length; i += chunk) binary += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + chunk, bytes.length)));
     return btoa(binary);
+  }
+  async function writeCache(fs, path, bytes) {
+    await fs.writeFile({ path: path, data: base64(bytes.subarray(0, PIECE)), directory: 'CACHE' });
+    if (bytes.length <= PIECE) return;
+    for (var i = PIECE; i < bytes.length; i += PIECE) await fs.appendFile({ path: path, data: base64(bytes.subarray(i, i + PIECE)), directory: 'CACHE' });
+    var made = await fs.stat({ path: path, directory: 'CACHE' });
+    if (made.size !== bytes.length) throw new Error('The backup file was not written completely, so it was not sent off-device.');
   }
   function configuredToday(config) { return !!(config && config.lastSuccessAt && String(config.lastSuccessAt).slice(0, 10) === todayIso()); }
 
@@ -123,8 +132,10 @@
       if (!unwrapped || !unwrapped.data) throw new Error('Android Keystore could not unlock the automatic-backup key.');
       return root.SaagarPortableBackup.sealWithKey(payload, unwrapped.data, config.recovery);
     }).then(function (container) {
+      var bytes = new TextEncoder().encode(JSON.stringify(container));
+      if (bytes.length > MAX_FILE) throw new Error('The backup is over 64 MB. Restore cannot open a file of that size, so it was not sent off-device.');
       cacheName = 'saagar-auto-' + todayIso() + '-' + new Date().toTimeString().slice(0, 8).replace(/:/g, '') + '.sccbak';
-      return P.fs.writeFile({ path: cacheName, data: utf8Base64(JSON.stringify(container)), directory: 'CACHE' });
+      return writeCache(P.fs, cacheName, bytes);
     }).then(function () {
       return P.off.copyFromCache({ path: cacheName, date: todayIso() });
     }).then(function (copied) {

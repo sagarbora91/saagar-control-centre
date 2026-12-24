@@ -49,6 +49,10 @@
   var SHRINK_MIN_KEYS = 20;                 // judge "too small" only once the last good backup had this many keys
   var SHRINK_RATIO = 0.5;                   // a snapshot below this share of the last good keys (or bytes) is suspect
   var SECRET_KEYS = { 'st_v2_admin_pin_hash': 1, 'st_v2_admin_mode': 1, 'saagar_staff_pins_v1': 1 }; // U02-F05: never in a backup file
+  /* One bridge call that carries a whole big file closes the app (out of memory: seen at 28 MB read, 36 MB written). */
+  var PIECE = 3 * 1024 * 1024;              // bytes per bridge call; a multiple of 3, so every base64 piece stands alone
+  var MAX_FILE = 64 * 1024 * 1024;          // Restore refuses a bigger file, so a bigger one is never written
+  var _parts = {}, _partNo = 0;             // unfinished files of this session: cleaning up must not touch them
   var _waiting = null;                      // in memory only: {since} while storage is not open yet
 
   function todayStr() {
@@ -208,6 +212,7 @@
   }
 
   function writeBytes(FS, path, bytes) {
+    if (bytes.length > PIECE) return writePieces(FS, path, bytes);
     return FS.writeFile({
       path: FOLDER + '/' + path,
       data: bytesToBase64(bytes),
@@ -216,7 +221,62 @@
     });
   }
 
+  /* A big file is built beside the old one, and takes its place only when its size is right. */
+  function writePieces(FS, path, bytes) {
+    if (!(FS.appendFile && FS.stat && FS.rename)) return Promise.reject(new Error('this device cannot write a large backup safely'));
+    var name = path + '.' + Date.now() + '-' + (++_partNo) + '.part', part = FOLDER + '/' + name;
+    _parts[name] = true;
+    function put(from) {
+      if (from >= bytes.length) return Promise.resolve();
+      return FS[from ? 'appendFile' : 'writeFile']({ path: part, data: bytesToBase64(bytes.subarray(from, from + PIECE)), directory: DIR, recursive: true })
+        .then(function () { return put(from + PIECE); });
+    }
+    return put(0).then(function () { return confirmWritten(FS, name, bytes); })
+      .then(function () { return FS.rename({ from: part, to: FOLDER + '/' + path, directory: DIR, toDirectory: DIR }); })
+      .then(function () { delete _parts[name]; }, function (err) {
+        delete _parts[name];
+        return Promise.resolve().then(function () { return FS.deleteFile({ path: part, directory: DIR }); })
+          .catch(function () {}).then(function () { throw err; });
+      });
+  }
+
   function readBytes(FS, path) {
+    var C = window.Capacitor;
+    if (!(FS.stat && FS.getUri && C && typeof C.convertFileSrc === 'function' && typeof window.fetch === 'function')) return readWhole(FS, path);
+    return FS.stat({ path: FOLDER + '/' + path, directory: DIR }).then(function (st) {
+      if (!(st && st.size > PIECE)) return readWhole(FS, path);
+      /* a big file is streamed by the app's own local web server, not sent through the bridge */
+      return FS.getUri({ path: FOLDER + '/' + path, directory: DIR })
+        .then(function (r) { return window.fetch(C.convertFileSrc(r.uri), { cache: 'no-store' }); })
+        .then(function (res) { if (!res.ok) throw new Error('backup file could not be read (' + res.status + ')'); return res.arrayBuffer(); })
+        .then(function (buf) {
+          if (buf.byteLength !== st.size) throw new Error('backup file was read incompletely');
+          return new Uint8Array(buf);
+        });
+    });
+  }
+
+  /* Is this a big file that is already encrypted? Only its first bytes are read: opening weeks of
+     big backups at every start would be slow and could close the app. Restore still checks them fully. */
+  function isBigSealed(FS, path) {
+    var C = window.Capacitor;
+    if (!(FS.stat && FS.getUri && C && typeof C.convertFileSrc === 'function' && typeof window.fetch === 'function')) return Promise.resolve(false);
+    return FS.stat({ path: FOLDER + '/' + path, directory: DIR }).then(function (st) {
+      if (!(st && st.size > PIECE)) return false;
+      return FS.getUri({ path: FOLDER + '/' + path, directory: DIR })
+        .then(function (r) { return window.fetch(C.convertFileSrc(r.uri), { cache: 'no-store' }); })
+        .then(function (res) {
+          if (!(res.ok && res.body && typeof res.body.getReader === 'function')) return false;
+          var reader = res.body.getReader();
+          return reader.read().then(function (first) {
+            try { reader.cancel().catch(function () {}); } catch (e) {}
+            return !!(first && first.value && isSealed(first.value));
+          });
+        });
+    }).catch(function () { return false; });
+  }
+
+  function readWhole(FS, path) {
     return FS.readFile({ path: FOLDER + '/' + path, directory: DIR })
       .then(function (r) {
         if (!(r && typeof r.data === 'string')) throw new Error('backup file returned no data');
@@ -304,7 +364,11 @@
       return Object.keys(baseNames).reduce(function (chain, name) {
         return chain.then(function () {
           var sidecar = name + '.plaintext';
-          return readBytes(FS, name).then(function (current) {
+          var hasSidecar = names.indexOf(sidecar) >= 0;
+          return (hasSidecar ? Promise.resolve(false) : isBigSealed(FS, name)).then(function (done) {
+            return done ? null : readBytes(FS, name);
+          }).then(function (current) {
+            if (!current) return;                 // big and encrypted already: nothing to migrate
             if (hasSealPrefix(current)) {
               return verifySealedFile(FS, name).then(function () {
                 return removeSidecar(sidecar, names.indexOf(sidecar) >= 0);
@@ -391,6 +455,8 @@
         var toDelete = excess(/^backup-\d{4}-\d{2}-\d{2}\.json$/, KEEP_DAYS)
           .concat(excess(/^weekly-\d{4}-W\d{2}\.json$/, KEEP_WEEKS))
           .concat(excess(/^monthly-\d{4}-\d{2}\.json$/, KEEP_MONTHS));
+        /* left behind when the app was closed in the middle of a large backup */
+        toDelete = toDelete.concat(all.filter(function (n) { return /\.\d+-\d+\.part$/.test(n) && !_parts[n]; }));
         if (!toDelete.length) return;
         return Promise.all(toDelete.map(function (n) {
           return FS.deleteFile({ path: FOLDER + '/' + n, directory: DIR })
@@ -483,6 +549,10 @@
     }
 
     var plainBytes = bytesFromText(json);
+    if (plainBytes.length > MAX_FILE - 64) {   // 64: room for the encryption header and tag
+      return refuse(today, { code: 'too-large', prev: readLastGood(), message: 'Backup skipped: the app data is over 64 MB, and Restore cannot open a file of that size. Earlier backups were left untouched.' }, snap.appKeyCount)
+        .then(function (r) { r.suspect = suspectRun; return r; });
+    }
     var sealPromise;
     if (window.SaagarStore && typeof window.SaagarStore.seal === 'function') {
       sealPromise = Promise.resolve().then(function () { return window.SaagarStore.seal(plainBytes); })
@@ -547,7 +617,8 @@
 
   function finishRun(result, force) {
     notifyStatus();
-    if (result && (result.refused || result.waiting || result.suspect)) return Promise.resolve(result);   // X2-F02: never send an unchecked snapshot off-device
+    /* too-large is judged on readable data: the off-device copy holds other parts and applies its own limit */
+    if (result && ((result.refused && result.refused !== 'too-large') || result.waiting || result.suspect)) return Promise.resolve(result);   // X2-F02: never send an unchecked snapshot off-device
     try {
       if (window.SaagarOffDeviceBackup && typeof window.SaagarOffDeviceBackup.run === 'function') {
         return window.SaagarOffDeviceBackup.run(!!force).catch(function (err) {

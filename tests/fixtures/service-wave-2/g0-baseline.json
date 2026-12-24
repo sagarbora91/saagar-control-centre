@@ -417,7 +417,7 @@
   },
   "phase1Fixtures": {
     "capabilityRegisterSha256": "a5a60b3f811a2fc3538e8912795a7a81bf1bea6e2e628494f9751ced63cdbd5a",
-    "g0FrozenSha256": "503c299299eda5ba69aeee3de93c84b6e6c08a9f1c9d674dfa9ad83c6a5353f8"
+    "g0FrozenSha256": "390bc6c2da329c61168a333079037e8bb05c13e1835b9ed58c0b8ef45d048cbb"
   },
   "mah4": {
     "dynamicLocal": {

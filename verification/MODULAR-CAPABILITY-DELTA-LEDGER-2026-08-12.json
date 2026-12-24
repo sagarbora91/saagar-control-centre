@@ -23,7 +23,7 @@
       "visible-action": 498
     },
     "conflicts": 0,
-    "inventorySha256": "c65027a4eaa337bc838b893aeb5f539723a78bca794f4c6980a888f2856c650f"
+    "inventorySha256": "f23be37e92a9b3982710ddd2514fe4e5848867820f7e552b49ee163936ebeb66"
   },
   "deltas": [
     {
@@ -22165,15 +22165,15 @@
       "current": {
         "category": "failure-posture",
         "outcome": {
-          "catchBlocks": 29,
-          "explicitFallbackSites": 47,
-          "swallowedCatchBlocks": 9,
-          "throwSites": 17,
+          "catchBlocks": 33,
+          "explicitFallbackSites": 50,
+          "swallowedCatchBlocks": 12,
+          "throwSites": 20,
           "userVisibleErrorSites": 0
         },
         "surface": "script-auto-backup"
       },
-      "currentOutcomeSha256": "c9c22b124d7a0b7eabdbb4ae94ee81b7e03d92984d79e90928ceadea02643938",
+      "currentOutcomeSha256": "da548e454cccca78880be1c31ad25233483b0c6d1660870ea1afc2f935f280fb",
       "ownerApproval": "pending",
       "reason": "Catch, throw, visible-error or fallback sites moved as logic was extracted across module and shared-script boundaries.",
       "reviewClass": "failure-posture-source-boundary-change"
@@ -23490,12 +23490,12 @@
           "catchBlocks": 18,
           "explicitFallbackSites": 5,
           "swallowedCatchBlocks": 8,
-          "throwSites": 20,
+          "throwSites": 22,
           "userVisibleErrorSites": 2
         },
         "surface": "script-offdevice-backup"
       },
-      "currentOutcomeSha256": "61e8321470eb330e729f30940ec58484d5881b6181c9989cbfe1d3d5e3c17fc7",
+      "currentOutcomeSha256": "c5b1c71a2a9cc7dcac8cb19940f1d61b70ec9a3d83464fa1952147391ae7039a",
       "ownerApproval": "pending",
       "reason": "Catch, throw, visible-error or fallback sites moved as logic was extracted across module and shared-script boundaries.",
       "reviewClass": "failure-posture-source-boundary-change"

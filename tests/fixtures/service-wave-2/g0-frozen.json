@@ -29,8 +29,8 @@
    "sha256": "25757f9c861f9249c7db56bf19b0407d87c5dd492c984ad564b98d6dd3026a0b"
   },
   "www/auto-backup.js": {
-   "bytes": 37781,
-   "sha256": "a33842d273ce511b0e4a5decb361c8c05c85f87bc7027d2522d89cf1db091279"
+   "bytes": 42665,
+   "sha256": "a465b4ba56b80f8987317f6be13f6bd654451508b84fdb8435e50fa6293beb37"
   },
   "www/build-identity.js": {
    "bytes": 518,
@@ -489,8 +489,8 @@
    "sha256": "d922c8f7d68a24de8208d19c595d1fe9b15c65f9d2b69f60e30d3d4ba28d9903"
   },
   "www/offdevice-backup.js": {
-   "bytes": 12154,
-   "sha256": "e564a2fd2d62cef253002c0cb4299a62678554323a015720e2311513e57e1887"
+   "bytes": 13025,
+   "sha256": "2f0bc6e569414d1f67ecc347a7246596967bbdb748a2498b3fa0bd097acfae2e"
   },
   "www/pdf.min.js": {
    "bytes": 320004,
