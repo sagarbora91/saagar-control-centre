@@ -1,0 +1,35 @@
+{
+  "format": "SAAGAR_EXTERNAL_GATE_APPROVAL",
+  "schemaVersion": 1,
+  "gateId": "BACKUP-GAPS-GUARD-EDITS",
+  "decision": "owner approves the ten guard and list file updates needed by the remaining backup gaps repair, with a commit and push to the working branch if nothing new fails",
+  "state": "approved-by-owner-in-chat",
+  "reviewer": {
+    "displayName": "Sagar",
+    "role": "Owner/Admin"
+  },
+  "receivedAt": "2026-12-24",
+  "approvalEvidence": [
+    "owner words in chat, 2026-12-24: \"update these 10 files, record your approval, then commit and push the backup gaps\", in answer to \"Shall I update these 10 files, record your approval, then commit and push the backup gaps fix to the working branch?\""
+  ],
+  "scope": {
+    "page": "www/index.html, 580597 bytes: only the blocks listed in tests/fixtures/backup-fix-2026-12/index-edits.json",
+    "guardAndListFiles": [
+      "package.json",
+      "tests/fixtures/backup-fix-2026-12/index-edits.json",
+      "tests/fixtures/fix-wave/undo-registry.json",
+      "tests/fixtures/service-wave-2/g0-frozen.json",
+      "tests/svc1-gov-guards.test.mjs",
+      "tests/svc1-store-backup.test.mjs",
+      "tests/svc2-gov-guards.test.mjs",
+      "tests/svc2-gov-phase1-amendments.test.mjs",
+      "tests/svc2-store-backup.test.mjs",
+      "verification/MODULAR-CAPABILITY-DELTA-LEDGER-2026-08-12.json"
+    ],
+    "kindOfChange": "sizes, fingerprints, counts, the list of changed blocks and the test list; no check is loosened"
+  },
+  "recordedBy": "Claude Code agent. This is a transcription of a chat decision, not a signed attestation, and carries no GitHub identity or package hash.",
+  "signature": null,
+  "githubIdentity": null,
+  "packageHash": null
+}

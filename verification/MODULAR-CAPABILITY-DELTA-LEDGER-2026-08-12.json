@@ -23,7 +23,7 @@
       "visible-action": 498
     },
     "conflicts": 0,
-    "inventorySha256": "7c98a0fb23a9ac9156d55ebc2760c8fd868b4056f50387a7508ecafcf7190dd3"
+    "inventorySha256": "c65027a4eaa337bc838b893aeb5f539723a78bca794f4c6980a888f2856c650f"
   },
   "deltas": [
     {
@@ -34434,7 +34434,7 @@
               "qualifiedCalls": [],
               "referencedHandlers": [
                 {
-                  "bodySha256": "51e5e7ee190c4795613e0cae89cbdf99fd837bb37c82ffa8ac21a9b3428789a3",
+                  "bodySha256": "08bc353a042fe60f3a2ee8eb0c29ef11d295b7998d1ae2b582abf891c4757cdd",
                   "name": "shareBackup"
                 }
               ]
@@ -34444,7 +34444,7 @@
         },
         "surface": "shell"
       },
-      "currentOutcomeSha256": "5d524b71f57a9ee5a37d0aee729c89b36bc1a975aaa709c84d75eb9afdbdfb61",
+      "currentOutcomeSha256": "a846aa19fd0838db069b969bfb6bdcd1ab4fce9863bfa6da0b3e8e6f1583524d",
       "ownerApproval": "pending",
       "reason": "The stable visible-action binding is unchanged; only the referenced handler implementation hash changed during extraction.",
       "reviewClass": "handler-body-hash-only"
@@ -34809,7 +34809,7 @@
               "qualifiedCalls": [],
               "referencedHandlers": [
                 {
-                  "bodySha256": "477ef2d549abb18b2f215dfce1bf2e29d347b37c5d893598092c554d561fb616",
+                  "bodySha256": "f3f6e373447ce827c37ae8d13889e70fc4b5104589f25aec0286a907bd66174d",
                   "name": "factoryReset"
                 }
               ]
@@ -34819,7 +34819,7 @@
         },
         "surface": "shell"
       },
-      "currentOutcomeSha256": "27f8cdbf0c01d78b0f5a0b1e22940912d5fe6c3f20d6844321a60ed3c7e71b4b",
+      "currentOutcomeSha256": "ecdf5cb875224cff744d7491b293fe34bb2c5fef2bb817f6cca77ca09ebf449d",
       "ownerApproval": "pending",
       "reason": "The stable visible-action binding is unchanged; only the referenced handler implementation hash changed during extraction.",
       "reviewClass": "handler-body-hash-only"
@@ -39102,15 +39102,15 @@
       "current": {
         "category": "failure-posture",
         "outcome": {
-          "catchBlocks": 565,
-          "explicitFallbackSites": 101,
-          "swallowedCatchBlocks": 399,
+          "catchBlocks": 567,
+          "explicitFallbackSites": 100,
+          "swallowedCatchBlocks": 401,
           "throwSites": 53,
-          "userVisibleErrorSites": 223
+          "userVisibleErrorSites": 225
         },
         "surface": "shell"
       },
-      "currentOutcomeSha256": "d7cb9cdab2eee9ded628fdbb4f7979a13ed2b651e8f896f092ee1465646b7357",
+      "currentOutcomeSha256": "f3f8eb43ebfa47e066eb6856f357ea024a3223e724aa0a345ec4654a8c66a958",
       "ownerApproval": "pending",
       "reason": "Catch, throw, visible-error or fallback sites moved as logic was extracted across module and shared-script boundaries.",
       "reviewClass": "failure-posture-source-boundary-change"

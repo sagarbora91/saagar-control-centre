@@ -33,7 +33,7 @@ const D3_AFTER = '    if(__raState)return;if(__llUnlocked){ llDismiss(); return;
 test('T1.1 www/index.html differs from G0 by the service line of STORAGE_RULES, the D3 step-up guard and the listed backup repair, nothing else', () => {
   const buf = readBuf('www/index.html');
   assert.equal(G0.indexHtml.bytesAfterPrefixEdit, 579803, 'the prefix edit alone gives 579,803 bytes');
-  assert.equal(buf.length, 580493, 'index.html must be 580493 bytes');
+  assert.equal(buf.length, 580597, 'index.html must be 580597 bytes');
   assert.ok(buf.length < LIMIT, 'index.html must stay below 580,636');
   assert.equal(buf.includes(0x0d), false, 'index.html must stay LF only');
   assert.equal(buf[0] === 0xef && buf[1] === 0xbb, false, 'no BOM');

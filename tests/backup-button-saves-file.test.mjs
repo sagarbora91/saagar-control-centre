@@ -69,7 +69,7 @@ function app({ lang = null, at = null, fs = null, native = !!fs, prompts = [PASS
   ctx.auditLog = (a, b) => { calls.audit.push([a, b]); log.order.push('audit'); if (auditThrows) throw new Error('audit log full'); };
   const names = ['getLang', 'localIso', 'todayIso', 'downloadText', 'setLastBackup', 'requestBackupPassphrase', 'portableContainerText',
     'migrationManifest', 'fsPluginShell', 'exportMigration', 'exportBackupConfirmed'];
-  if (shell.includes('function saveBackupToDocuments')) names.push('saveBackupToDocuments');
+  for (const n of ['saveBackupToDocuments', 'trMsg', 'tooBig']) if (shell.includes('function ' + n + '(')) names.push(n);
   for (const n of names) vm.runInContext(fn(n), ctx);
   const settle = async () => {
     for (let i = 0; i < 1500; i++) {
