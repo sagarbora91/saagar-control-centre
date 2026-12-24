@@ -53,7 +53,25 @@ const ROWS = [
   { rows: 'A-1, A-2', file: 'tests/svc1-store-primitives.test.mjs', removed: [/Object\.keys\(Store\.SERIES\)\.sort\(\), \[/, /Object\.keys\(Store\.STREAMS\)\.sort\(\), \[/], maxRemoved: 2, maxAdded: 2, added: [/^\s*assert\.deepEqual\(Object\.keys\(Store\.SERIES\)\.sort\(\), \['ADJ', 'CSL', 'GRN', 'ISS', 'OLD', 'OPN', 'RET', 'SAR', 'SCN', 'SCR', 'SRC', 'SRF', 'SV'\]\);\s*$/,
     /^\s*assert\.deepEqual\(Object\.keys\(Store\.STREAMS\)\.sort\(\), \['audit', 'config', 'defective', 'docs', 'invoices', 'labour', 'ledger', 'parts', 'receipts'\]\);\s*$/] },
   { rows: 'A-3', file: 'tests/svc1-gov-capability-register.test.mjs', removed: [/const streamsInStore = Object\.keys\(store\.STREAMS\)\.sort\(\);/], maxRemoved: 1, maxAdded: 3, addedMustNotMatch: [/streamsInReg\s*=/], added: [/^\s*const W2_STREAMS = \[\s*'invoices',\s*'receipts'\s*\];\s*$/, /^\s*const streamsInStore = Object\.keys\(store\.STREAMS\)\.filter\(\(\w+\) => !W2_STREAMS\.includes\(\w+\)\)\.sort\(\);\s*$/] },
-  { rows: 'A-4', file: 'tests/svc1-gov-guards.test.mjs', removed: [/INTEGRATOR_MAY_EDIT/], maxRemoved: 1, maxAdded: 3, addedMustNotMatch: [/modules\/expense\/index\.html/], added: [/^const WAVE2_EDITED = Object\.freeze\(\['www\/integration-bridge\.js'\]\);\s*$/, /^\s*if \(INTEGRATOR_MAY_EDIT\.includes\(rel\) \|\| WAVE2_EDITED\.includes\(rel\)\) continue;\s*$/] },
+  // Backup and restore repair, December 2026 (A-25, A-26): the shell page changed in the blocks of tests/fixtures/backup-fix-2026-12/index-edits.json. The two
+  // checks of its size follow, and T1.1 undoes those blocks first and then compares with the G0 page exactly as before. Every line is named in full.
+  { rows: 'A-4, A-25', allAdded: true, file: 'tests/svc1-gov-guards.test.mjs', removed: [/INTEGRATOR_MAY_EDIT/,
+    new RegExp('^' + lit("test('T1.1 www/index.html grew by exactly 14 + 20 bytes: the service line of STORAGE_RULES and the D3 step-up guard, nothing else', () => {") + '$'),
+    new RegExp('^' + lit("  assert.equal(buf.length, 579803 + 20, 'index.html must be 579,823 bytes');") + '$'),
+    new RegExp('^' + lit("  const reverted = text.replace(AFTER, BEFORE).replace(D3_AFTER, D3_BEFORE);") + '$'),
+    new RegExp('^' + lit("  assert.equal(Buffer.byteLength(reverted, 'utf8'), G0.indexHtml.bytes, 'undoing the one edit gives the G0 size');") + '$'),
+    new RegExp('^' + lit("  assert.equal(sha256(Buffer.from(reverted, 'utf8')), G0.indexHtml.sha256, 'undoing the one edit gives the exact G0 text');") + '$')], maxRemoved: 6, maxAdded: 10, addedMustNotMatch: [/modules\/expense\/index\.html/], added: [/^const WAVE2_EDITED = Object\.freeze\(\['www\/integration-bridge\.js'\]\);\s*$/, /^\s*if \(INTEGRATOR_MAY_EDIT\.includes\(rel\) \|\| WAVE2_EDITED\.includes\(rel\)\) continue;\s*$/,
+    new RegExp('^' + lit("import { undoBackupFix } from './lib/backup-fix-edits.mjs';") + '$'),
+    new RegExp('^' + lit("test('T1.1 www/index.html differs from G0 by the service line of STORAGE_RULES, the D3 step-up guard and the listed backup repair, nothing else', () => {") + '$'),
+    new RegExp('^' + lit("  assert.equal(buf.length, 580493, 'index.html must be 580493 bytes');") + '$'),
+    new RegExp('^' + lit("  const beforeRepair = undoBackupFix(text);") + '$'),
+    new RegExp('^' + lit("  assert.equal(Buffer.byteLength(beforeRepair, 'utf8'), 579803 + 20, 'without the backup repair it is 579,823 bytes');") + '$'),
+    new RegExp('^' + lit("  const reverted = beforeRepair.replace(AFTER, BEFORE).replace(D3_AFTER, D3_BEFORE);") + '$'),
+    new RegExp('^' + lit("  assert.equal(Buffer.byteLength(reverted, 'utf8'), G0.indexHtml.bytes, 'undoing the edits gives the G0 size');") + '$'),
+    new RegExp('^' + lit("  assert.equal(sha256(Buffer.from(reverted, 'utf8')), G0.indexHtml.sha256, 'undoing the edits gives the exact G0 text');") + '$')] },
+  { rows: 'A-26', allAdded: true, file: 'tests/svc1-store-backup.test.mjs', removed: [new RegExp('^' + lit("  // 579,803 after the prefix edit, plus the 20-byte step-up guard of the second pass (D3) = 579,823") + '$'),
+    new RegExp('^' + lit("  assert.equal(bytes.length, 579823);") + '$')], maxRemoved: 2, maxAdded: 2,
+    added: [new RegExp('^' + lit("  assert.equal(bytes.length, 580493);") + '$')] },
   { rows: 'A-5, A-15', file: 'tests/svc1-ui-source.test.mjs', removed: [/const BLOCK = CSS\.slice\(CSS\.indexOf\(MARK\)\);/, /frag\.rows\.map\(/, /ui\.phrases\(\)/], maxRemoved: 3, maxAdded: 8, added: [/^const BLOCK = CSS\.slice\(CSS\.indexOf\(MARK\), CSS\.indexOf\('\/\* SERVICE-BILLING-2026-11 \*\/'\) === -1 \? undefined : CSS\.indexOf\('\/\* SERVICE-BILLING-2026-11 \*\/'\)\);\s*$/,
     new RegExp("^\\s*const \\w+ = '" + lit(OLD_NOTICE) + "';\\s*$"), new RegExp("^\\s*const \\w+ = '" + lit(NEW_NOTICE) + "';\\s*$"),
     /^\s*assert\.deepEqual\(frag\.rows\.map\(\(r\) => \(r\[0\] === \w+ \? \w+ : r\[0\]\)\)\.sort\(\), JSON\.parse\(JSON\.stringify\(ui\.phrases\(\)\)\)\);\s*$/] },
@@ -106,10 +124,10 @@ function diffLines(oldText, newText) {
 const baseText = (rel) => git(['show', BASE + ':' + rel]);
 const nowText = (rel) => fs.readFileSync(path.join(REPO, rel), 'utf8');
 
-test('T15.1 the table names the sixteen files of the approved rows (A-1 to A-15 of wave 2, A-16 and A-17 of wave 3, A-20 to A-24 of the storage fixes; A-18 is the register), each exists at the wave start and now', { skip: SKIP }, () => {
-  assert.equal(ROWS.length, 16);
+test('T15.1 the table names the seventeen files of the approved rows (A-1 to A-15 of wave 2, A-16 and A-17 of wave 3, A-20 to A-24 of the storage fixes, A-25 and A-26 of the backup repair; A-18 is the register), each exists at the wave start and now', { skip: SKIP }, () => {
+  assert.equal(ROWS.length, 17);
   const rows = ROWS.flatMap((r) => r.rows.split(', '));
-  assert.deepEqual(rows.sort(), ['A-1', 'A-10', 'A-11', 'A-12', 'A-13', 'A-14', 'A-15', 'A-16', 'A-17', 'A-2', 'A-20', 'A-21', 'A-22', 'A-23', 'A-24', 'A-3', 'A-4', 'A-5', 'A-6', 'A-7', 'A-8', 'A-9']);
+  assert.deepEqual(rows.sort(), ['A-1', 'A-10', 'A-11', 'A-12', 'A-13', 'A-14', 'A-15', 'A-16', 'A-17', 'A-2', 'A-20', 'A-21', 'A-22', 'A-23', 'A-24', 'A-25', 'A-26', 'A-3', 'A-4', 'A-5', 'A-6', 'A-7', 'A-8', 'A-9']);
   for (const r of ROWS) {
     assert.ok(baseText(r.file).length > 100, r.file + ' at the wave start');
     assert.ok(fs.existsSync(path.join(REPO, r.file)), r.file + ' now');

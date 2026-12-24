@@ -1,0 +1,25 @@
+{
+  "format": "SAAGAR_EXTERNAL_GATE_APPROVAL",
+  "schemaVersion": 1,
+  "gateId": "BACKUP-FIX-GUARD-EDITS",
+  "decision": "owner approves the guard edits needed by the backup and restore repair, first the sixteen guards of the changed page and then the Phase 1 amendment table, with a commit and push to the working branch if nothing new fails",
+  "state": "approved-by-owner-in-chat",
+  "reviewer": {
+    "displayName": "Sagar",
+    "role": "Owner/Admin"
+  },
+  "receivedAt": "2026-12-24",
+  "approvalEvidence": [
+    "owner words in chat, 2026-12-23: \"Yes, update the guards, commit and push the backup fix\", in answer to \"Shall I update the guards and the test list, then commit and push the backup fix to the working branch?\"",
+    "owner words in chat, 2026-12-24: \"Yes add the entries to the 17th guard, record your approval, and push the backup fix to the working branch\", in answer to \"Shall I add the entries to the 17th guard, record your approval, and push the backup fix to the working branch?\""
+  ],
+  "scope": {
+    "page": "www/index.html, 580493 bytes: only the blocks listed in tests/fixtures/backup-fix-2026-12/index-edits.json",
+    "guardsOfThePage": "commit c3970e3: new page size and hash, capability counts and ledger, and T1.1 of tests/svc1-gov-guards.test.mjs, which undoes the listed blocks and then compares with the G0 page as before",
+    "seventeenthGuard": "tests/svc2-gov-phase1-amendments.test.mjs: row A-25 (tests/svc1-gov-guards.test.mjs) and row A-26 (tests/svc1-store-backup.test.mjs), every changed line named in full"
+  },
+  "recordedBy": "Claude Code agent. This is a transcription of a chat decision, not a signed attestation, and carries no GitHub identity or package hash.",
+  "signature": null,
+  "githubIdentity": null,
+  "packageHash": null
+}
