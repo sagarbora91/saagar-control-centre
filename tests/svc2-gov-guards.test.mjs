@@ -20,12 +20,12 @@ const LIMIT = 580636;
 // The Expense page is NOT here: the default of owner question 3 is the marker row, so no Expense edit (plan 2.19).
 const INTEGRATOR_MAY_EDIT = Object.freeze(['scripts/analyze-modular-capability-delta.mjs']);
 
-test('T1.1 www/index.html is the G0 page plus the listed backup repair: 580597 bytes, LF only, no BOM, strictly below 580,636', () => {
+test('T1.1 www/index.html is the G0 page plus the listed backup repair: 580510 bytes, LF only, no BOM, strictly below 580,636', () => {
   const buf = readBuf('www/index.html');
   assert.equal(G0.indexHtml.bytes, 579823);
-  assert.equal(buf.length, 580597, 'index.html must stay exactly 580597 bytes');
+  assert.equal(buf.length, 580510, 'index.html must stay exactly 580510 bytes');
   assert.ok(buf.length < LIMIT);
-  assert.equal(sha256(buf), '97da59ee5429e6a6eed8dda18fa82111053a2ed6d549752354c31e1bcef396a3');
+  assert.equal(sha256(buf), '193b90ed40abaabcba52efa4e75965c7ef6ad09940849f7ce20c279ac53553ff');
   const before = Buffer.from(undoBackupFix(buf.toString('utf8')), 'utf8');
   assert.equal(before.length, G0.indexHtml.bytes, 'without the backup repair it is the G0 page');
   assert.equal(sha256(before), G0.indexHtml.sha256);

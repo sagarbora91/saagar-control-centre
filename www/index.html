@@ -6483,17 +6483,19 @@ function factoryResetSafetyBackup(keys){
       __resetExportToken=token;
       if(!token) return {ok:false,error:'owner export approval was not completed'};
       if(!window.SaagarExportControl.beginDelivery(token)) return {ok:false,error:'export approval token is no longer valid'};
-      var FS = (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem) ? window.Capacitor.Plugins.Filesystem : null;
+      var FS = fsPluginShell();
       if(!FS){
         try{window.SaagarExportControl.recordOutcome(token,'failed');}catch(e){}
         return {ok:false,error:'durable native read-back is unavailable; reset is blocked'};
       }
-      var path = 'SaagarBCC-Backups/pre-reset-' + todayIso() + '-' + new Date().toTimeString().slice(0,8).replace(/:/g,'') + '.sccbak';
-      return FS.writeFile({ path: path, data: sealed, directory: 'DOCUMENTS', encoding: 'utf8', recursive: true })
-        .then(function(){ return FS.readFile({ path: path, directory: 'DOCUMENTS', encoding: 'utf8' }); })
-        .then(function(rb){
-          var text = (rb && typeof rb.data==='string') ? rb.data : '';
-          if(text.length!==sealed.length) throw new Error('read-back size verification failed for Documents/'+path);
+      var path = 'pre-reset-' + todayIso() + '-' + new Date().toTimeString().slice(0,8).replace(/:/g,'') + '.sccbak';
+      // in pieces, and read back as a web file: one big call closes the app
+      return saveBackupToDocuments(path,sealed)
+        .then(function(p){ path=p; return FS.getUri({path:p,directory:'DOCUMENTS'}); })
+        .then(function(u){ return fetch(Capacitor.convertFileSrc(u.uri),{cache:'no-store'}); })
+        .then(function(r){ return r.text(); })
+        .then(function(text){
+          if(text!==sealed) throw new Error('read-back verification failed for Documents/'+path);
           return window.SaagarPortableBackup.open(text,pass);
         })
         .then(function(opened){

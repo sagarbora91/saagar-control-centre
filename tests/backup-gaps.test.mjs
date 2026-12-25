@@ -19,14 +19,14 @@ const NOT_SAVED = 'Backup was NOT saved. Older backups are unchanged. Check the 
 // the four sentences, read back from the page; app-i18n.js stays untouched (OD-5 on hold)
 const tr = (m, lang) => vm.runInNewContext('var window = {};' + fn('trMsg') + 'function getLang(){ return lang; } trMsg(m)', { m, lang });
 
-function app({ chars = 0, lang = null, native = true, confirmed = true, refuse = false } = {}) {
+function app({ chars = 0, lang = null, native = true, confirmed = true, refuse = false, readBack = (t) => t } = {}) {
   const data = new Map([['saagar_wsf_v2', '[{"id":"J-1"}]'], [NOTES, notes]]);
   const box = shellBox(data), { ctx, calls } = box;
   const log = { outcomes: [], shared: 0, files: new Map(), downloads: 0, asked: [] };
   const Filesystem = {
     async writeFile(o) { if (refuse) throw new Error('refused'); log.big = Math.max(log.big || 0, o.data.length); log.files.set(o.path, o.data); return {}; },
     async appendFile(o) { log.big = Math.max(log.big, o.data.length); log.files.set(o.path, log.files.get(o.path) + o.data); },
-    async readFile(o) { return { data: log.files.get(o.path) }; },
+    async readFile(o) { log.read = Math.max(log.read || 0, log.files.get(o.path).length); return { data: log.files.get(o.path) }; },
     async stat(o) { return { size: log.files.get(o.path).length }; },
     async rename(o) { log.files.set(o.to, log.files.get(o.from)); log.files.delete(o.from); },
     async deleteFile(o) { log.files.delete(o.path); },
@@ -40,7 +40,8 @@ function app({ chars = 0, lang = null, native = true, confirmed = true, refuse =
     qmsReadArchiveForBackup: async () => [], SaagarEvidence: { snapshotAll: async () => [] },
     SaagarPortableBackup: { open: Portable.open, seal: chars ? async () => ({ c: 'a'.repeat(chars) }) : (p, w) => Portable.seal(p, w, { iterations: 100000 }) },
     SaagarExportControl: { authorize: async () => 'token', beginDelivery: () => true, recordOutcome: (t, o) => { log.outcomes.push(o); return true; } },
-    Capacitor: { isNativePlatform: () => native, Plugins: native ? { Filesystem, Share: { async share(o) { log.shared += 1; log.uris = o.files; return {}; } } } : {} }
+    fetch: async (u) => ({ ok: true, text: async () => readBack(log.files.get(u.replace('web:file:///', ''))) }),
+    Capacitor: { isNativePlatform: () => native, convertFileSrc: (u) => 'web:' + u, Plugins: native ? { Filesystem, Share: { async share(o) { log.shared += 1; log.uris = o.files; return {}; } } } : {} }
   });
   if (lang) { data.set('saagar_lang', lang); ctx.SaagarI18n = { translate: (m, l) => `[${l}] ${m}` }; }
   for (const n of ['getLang', 'localIso', 'todayIso', 'downloadText', 'setLastBackup', 'setOffDeviceBackup', 'requestBackupPassphrase', 'portableContainerText',
@@ -182,6 +183,36 @@ test('factory reset: a normal safety backup is still written, opened again and d
   assert.equal(a.log.files.size, 1);
   assert.equal((await Portable.open([...a.log.files.values()][0], PASS)).payload.localStorage[NOTES], notes);
   assert.equal(a.dates()[0], true);
+});
+
+test('factory reset: a big safety backup goes to the phone in pieces and never comes back in one call', async () => {
+  const a = app({ chars: 53 * 1024 * 1024 });
+  a.box.ctx.SaagarPortableBackup.open = async (text) => { a.log.opened = text.length; return { payload: JSON.parse(JSON.stringify(a.box.run('backupPayload()'))) }; };
+  const r = await a.box.run(`factoryResetSafetyBackup(['saagar_wsf_v2','${NOTES}'])`);
+  assert.equal(r.ok, true, r.error);
+  assert.ok(a.log.big <= 4 * 1024 * 1024, 'largest write ' + a.log.big);
+  assert.equal(a.log.read, undefined, 'the file is not read through one plugin call');
+  assert.ok(a.log.opened > 53 * 1024 * 1024, 'the whole file was read back and opened');
+  assert.match([...a.log.files.keys()].join(), /^SaagarBCC-Backups\/pre-reset-[\d-]+\.sccbak$/, 'one finished file, no .part');
+  assert.equal(r.file, 'Documents/' + [...a.log.files.keys()][0]);
+});
+
+test('factory reset: a file that reads back differently, or cannot be written or read, stops the reset', async () => {
+  const flip = (t) => t.slice(0, 200) + (t[200] === 'A' ? 'B' : 'A') + t.slice(201);
+  for (const over of [{ readBack: flip }, { readBack: (t) => t.slice(0, -1) }, { readBack: () => 'Not Found' }, { readBack: () => { throw new Error('no answer'); } }, { refuse: true }]) {
+    const a = app(over), before = JSON.stringify([...a.data]);
+    const r = await a.box.run(`factoryResetSafetyBackup(['saagar_wsf_v2','${NOTES}'])`);
+    assert.equal(r.ok, false); assert.ok(r.error);
+    assert.deepEqual(a.dates(), [false, false]); assert.deepEqual(a.log.outcomes, ['failed']);
+    assert.equal(JSON.stringify([...a.data]), before);
+  }
+});
+
+test('factory reset: another good backup with the same number of records is not taken for this one', async () => {
+  const a = app();   // the same content sealed again: same length, it opens, but it is not the file that was written
+  a.box.ctx.fetch = async () => ({ ok: true, text: async () => { const now = [...a.log.files.values()][0], text = await a.box.ctx.portableContainerText((await Portable.open(now, PASS)).payload, PASS); a.log.same = text.length === now.length && text !== now; return text; } });
+  const r = await a.box.run(`factoryResetSafetyBackup(['saagar_wsf_v2','${NOTES}'])`);
+  assert.equal(a.log.same, true, 'same length, other file'); assert.equal(r.ok, false); assert.match(r.error, /^read-back verification failed for Documents\//); assert.deepEqual(a.dates(), [false, false]);
 });
 
 test('the two warnings are shown in Hindi and Marathi', async () => {

@@ -373,8 +373,8 @@
    "sha256": "5fa82550b018104e067e8221ce29b3a7d8db31f0624ef4111c2ad39c47b5d3c3"
   },
   "www/index.html": {
-   "bytes": 580597,
-   "sha256": "97da59ee5429e6a6eed8dda18fa82111053a2ed6d549752354c31e1bcef396a3"
+   "bytes": 580510,
+   "sha256": "193b90ed40abaabcba52efa4e75965c7ef6ad09940849f7ce20c279ac53553ff"
   },
   "www/jspdf.plugin.autotable.min.js": {
    "bytes": 32389,

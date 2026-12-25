@@ -62,7 +62,7 @@ test('T-B1 STORAGE_RULES shape and the size of index.html', () => {
   assert.deepEqual(others, expected);
   const bytes = fs.readFileSync(INDEX_PATH);
   // 579,803 after the prefix edit, plus the 20-byte step-up guard of the second pass (D3) = 579,823, then the backup repair of December 2026
-  assert.equal(bytes.length, 580597);
+  assert.equal(bytes.length, 580510);
   assert.ok(bytes.length < 580636);
   assert.equal(bytes.indexOf(13), -1, 'LF only');
   assert.notDeepEqual(Array.from(bytes.subarray(0, 3)), [0xEF, 0xBB, 0xBF], 'no BOM');

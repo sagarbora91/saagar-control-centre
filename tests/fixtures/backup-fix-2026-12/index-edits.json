@@ -5,8 +5,8 @@
   "sha256": "fb5377aefbae7c54a7bb520cdf04cebacbc3a586f78c65a25d3d21bb8119a444"
  },
  "after": {
-  "bytes": 580597,
-  "sha256": "97da59ee5429e6a6eed8dda18fa82111053a2ed6d549752354c31e1bcef396a3"
+  "bytes": 580510,
+  "sha256": "193b90ed40abaabcba52efa4e75965c7ef6ad09940849f7ce20c279ac53553ff"
  },
  "edits": [
   {
@@ -104,6 +104,14 @@
   {
    "now": "    return portableContainerText(payload,pass).then(async function(sealed){\n      if(tooBig(sealed)) return {ok:false,error:tooBig(sealed)};",
    "was": "    return portableContainerText(payload,pass).then(async function(sealed){"
+  },
+  {
+   "now": "      var FS = fsPluginShell();",
+   "was": "      var FS = (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem) ? window.Capacitor.Plugins.Filesystem : null;"
+  },
+  {
+   "now": "      var path = 'pre-reset-' + todayIso() + '-' + new Date().toTimeString().slice(0,8).replace(/:/g,'') + '.sccbak';\n      // in pieces, and read back as a web file: one big call closes the app\n      return saveBackupToDocuments(path,sealed)\n        .then(function(p){ path=p; return FS.getUri({path:p,directory:'DOCUMENTS'}); })\n        .then(function(u){ return fetch(Capacitor.convertFileSrc(u.uri),{cache:'no-store'}); })\n        .then(function(r){ return r.text(); })\n        .then(function(text){\n          if(text!==sealed) throw new Error('read-back verification failed for Documents/'+path);",
+   "was": "      var path = 'SaagarBCC-Backups/pre-reset-' + todayIso() + '-' + new Date().toTimeString().slice(0,8).replace(/:/g,'') + '.sccbak';\n      return FS.writeFile({ path: path, data: sealed, directory: 'DOCUMENTS', encoding: 'utf8', recursive: true })\n        .then(function(){ return FS.readFile({ path: path, directory: 'DOCUMENTS', encoding: 'utf8' }); })\n        .then(function(rb){\n          var text = (rb && typeof rb.data==='string') ? rb.data : '';\n          if(text.length!==sealed.length) throw new Error('read-back size verification failed for Documents/'+path);"
   }
  ]
 }
