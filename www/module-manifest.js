@@ -745,8 +745,8 @@
       "file": "modules/service/index.html",
       "subtitle": "Job cards, repair stages, customer tracking, delivery and billing support.",
       "summary": "End-to-end watch repair and service-centre workflow.",
-      "bytes": 264713,
-      "sha256": "f12db21810f6197cc635d8b51e5be24deb50445d473ec200b70b8a0a6833c562",
+      "bytes": 265139,
+      "sha256": "8f926f4af58472184963eb977d2980b8fb5a99465e669a6b4c6641baf5bcb01b",
       "source_title": "Watch Service Centre — Saagar Traders",
       "src": "modules/service/index.html"
     },
@@ -760,8 +760,8 @@
       "file": "modules/qms/index.html",
       "subtitle": "Walk-in capture, CRO rotation, lead closure (sale / service / non-purchase) and follow-ups.",
       "summary": "Front-desk queue + CRO rotation. Closures auto-fill the Daily Staff Register.",
-      "bytes": 170968,
-      "sha256": "7c7de9193b23a8f2c917ae15863e9d39b8a4156977ef705a0d6e674f4a3e974a",
+      "bytes": 172318,
+      "sha256": "90d72c813cc13d7f5f4a54ca24c1b800e25aeee650cd0131293d86153f1f5cc5",
       "src": "modules/qms/index.html"
     },
     {
@@ -774,8 +774,8 @@
       "file": "modules/dsr/index.html",
       "subtitle": "Per-CRO daily log: opening, in/out, sales, non-purchase, tasks, marketing, cleaning (photo), closing, SM audit.",
       "summary": "CRO daily accountability hub; receives QMS auto-fill; rolls counts up to Stock.",
-      "bytes": 176706,
-      "sha256": "418d4db45dd96132450c79321ba6ba902fb548e231db397ff4e0051b21e6d05b",
+      "bytes": 176762,
+      "sha256": "107f635bba6cc2f79bf12dcb3d7e5635844fae3a36a31961727dcad0353b014f",
       "src": "modules/dsr/index.html"
     },
     {
@@ -877,8 +877,8 @@
       "file": "modules/planning/index.html",
       "subtitle": "Festival targets, pre-season prep checklists and staff leave-blackout windows.",
       "summary": "Plan peak seasons — targets vs QMS actuals, prep checklists and leave-freeze dates.",
-      "bytes": 19632,
-      "sha256": "ee1ea69367a3ddb2922228e8fca030bd4e085b94813baf5324301a5cd3195b2d",
+      "bytes": 19754,
+      "sha256": "07bf88c1201b1266260337cbdb42feb5c4abf4552b1f36439af645b3910ec5d2",
       "src": "modules/planning/index.html"
     },
     {

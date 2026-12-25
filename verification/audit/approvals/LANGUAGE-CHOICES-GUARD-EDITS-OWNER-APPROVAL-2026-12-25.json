@@ -1,0 +1,40 @@
+{
+  "format": "SAAGAR_EXTERNAL_GATE_APPROVAL",
+  "schemaVersion": 1,
+  "gateId": "LANGUAGE-CHOICES-GUARD-EDITS",
+  "decision": "owner approves the guard and list file updates needed by the Hindi and Marathi choices repair, with a commit and push to the working branch if nothing new fails",
+  "state": "approved-by-owner-in-chat",
+  "reviewer": {
+    "displayName": "Sagar",
+    "role": "Owner/Admin"
+  },
+  "receivedAt": "2026-12-25",
+  "approvalEvidence": [
+    "owner words in chat, 2026-12-25: \"Yes, update the 14 files, commit and push both fixes\", in answer to \"Shall I update these 14 files, record your approval, then commit both fixes and push them to the working branch if nothing new fails?\""
+  ],
+  "scope": {
+    "pagesAndScripts": [
+      "www/modules/qms/index.html",
+      "www/modules/service/index.html",
+      "www/modules/dsr/index.html",
+      "www/modules/planning/index.html",
+      "www/legal-ui.js",
+      "www/c1-control-desk.js"
+    ],
+    "guardAndListFiles": [
+      "package.json",
+      "tests/fixtures/fix-wave/undo-registry.json",
+      "tests/fixtures/service-wave-1/g0-frozen.json",
+      "tests/fixtures/service-wave-2/g0-baseline.json",
+      "tests/fixtures/service-wave-2/g0-frozen.json",
+      "verification/MODULAR-CAPABILITY-DELTA-LEDGER-2026-08-12.json",
+      "verification/module-build-golden-hashes.json",
+      "www/module-manifest.js"
+    ],
+    "kindOfChange": "sizes, fingerprints, undo steps and the test list; no check is loosened"
+  },
+  "recordedBy": "Claude Code agent. This is a transcription of a chat decision, not a signed attestation, and carries no GitHub identity or package hash.",
+  "signature": null,
+  "githubIdentity": null,
+  "packageHash": null
+}

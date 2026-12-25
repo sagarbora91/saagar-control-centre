@@ -159,7 +159,7 @@
 
       + '<div class="card card-pad"><h4><span class="em">🚨</span> Personal-data breach clock</h4>'
       + '<p>On awareness: contain and preserve evidence, notify the owner/privacy contact, assess affected people, and begin the notification decision record. The final Rules require Board intimation without delay and a detailed update within 72 hours once applicable.</p>'
-      + '<div class="field-grid"><div class="field"><label>Severity</label><select id="legalIncidentSeverity"><option>under-assessment</option><option>high</option><option>critical</option><option>low</option></select></div>'
+      + '<div class="field-grid"><div class="field"><label>Severity</label><select id="legalIncidentSeverity"><option value="under-assessment">under-assessment</option><option value="high">high</option><option value="critical">critical</option><option value="low">low</option></select></div>'
       + '<div class="field full"><label>Short factual summary</label><input id="legalIncidentSummary" maxlength="500" placeholder="Avoid unnecessary personal data"></div></div>'
       + '<button class="btn red small" onclick="legalOpenIncident()">Start incident clock</button></div>'
 

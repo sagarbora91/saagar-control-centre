@@ -3448,6 +3448,9 @@ function addFollowUp() {
 // the billing or Stores facade is followed by an awaited SaagarStore.flush(); the number is shown only after it answered true.
 // F2: during the first load into the native store a kill loses recent writes, so the module is held behind a notice until it settles.
 // Desktop browser and tests: no parent store, or no file store (hasFS false): flush is not needed and answers true at once.
+// The follow-up choices have no fixed value in the page: each gets its English word before app-i18n.js translates it at DOMContentLoaded.
+function svcdFixChoices() { document.querySelectorAll('#fu-type option, #fu-outcome option').forEach(function (o) { if (!o.hasAttribute('value')) o.setAttribute('value', o.text); }); }
+if (document.readyState === 'loading') document.addEventListener('readystatechange', svcdFixChoices);
 var SVCD_FLUSH_MS = 10000;      // one save attempt may take 10 s (a normal save is well under 1 s; 10 s is slow but real); then it counts as failed
 var SVCD_RETRY_MS = 10000;      // after a failure the page tries again by itself every 10 s; the button tries at once
 var SVCD_BULK_KEYS = 500;       // more waiting keys than this means a first load or a restore, never a normal edit

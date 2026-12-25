@@ -486,7 +486,7 @@ function normalizeRecord(rec) {
 }
 function renderProductOptions(selected) {
   const sel = selected || PROD_TYPES[0];
-  const legacy = sel && !PROD_TYPES.includes(sel) ? `<option selected>${esc(sel)}</option>` : '';
+  const legacy = sel && !PROD_TYPES.includes(sel) ? `<option value="${esc(sel)}" selected>${esc(sel)}</option>` : '';
   return legacy + PROD_GROUPS.map(g =>
     `<optgroup label="${esc(g.label)}">${g.items.map(p => `<option value="${esc(p)}"${p===sel?' selected':''}>${esc(p)}</option>`).join('')}</optgroup>`
   ).join('');
@@ -1539,7 +1539,7 @@ function showIOModal() {
     <div class="fgrp">
       <label class="flbl">Reason <span class="req">*</span></label>
       <select class="finp" id="io-reason-sel">
-        ${IO_REASONS.map(r => `<option>${esc(r)}</option>`).join('')}
+        ${IO_REASONS.map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join('')}
       </select>
     </div>
     <div style="display:flex;gap:10px;margin-top:12px">
@@ -1834,7 +1834,7 @@ function showNPModal(idx) {
     <div class="fgrp"><label class="flbl">Mobile Number</label>
       <input class="finp" id="np-mobile" type="tel" inputmode="numeric" maxlength="15" placeholder="Customer phone number" value="${esc(n.mobile||'')}" /></div>
     <div class="fgrp"><label class="flbl">Reason for Not Purchasing <span class="req">*</span></label>
-      <select class="finp" id="np-reason">${NP_REASONS.map(r=>`<option${r===n.reason?' selected':''}>${esc(r)}</option>`).join('')}</select></div>
+      <select class="finp" id="np-reason">${NP_REASONS.map(r=>`<option value="${esc(r)}"${r===n.reason?' selected':''}>${esc(r)}</option>`).join('')}</select></div>
     <div class="fgrp"><label class="flbl">Follow-up date</label>
       <input class="finp" id="np-fudate" type="date" value="${esc(n.followUpDate||'')}" /></div>
     <div class="fgrp"><label class="flbl">Additional Remarks</label>
