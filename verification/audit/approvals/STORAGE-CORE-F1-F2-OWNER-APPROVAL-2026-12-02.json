@@ -1,0 +1,26 @@
+{
+  "format": "SAAGAR_EXTERNAL_GATE_APPROVAL",
+  "schemaVersion": 1,
+  "gateId": "STORAGE-CORE-F1-F2-FROZEN-FILE-CHANGE",
+  "decision": "owner approves the storage-core.js change that fixes findings F1 and F2",
+  "state": "approved-by-owner-in-chat",
+  "reviewer": { "displayName": "Sagar", "role": "Owner/Admin" },
+  "receivedAt": "2026-12-02",
+  "approvalEvidence": "owner words in chat, 2026-12-02: \"you have my Approval for the storage-core change.\" Earlier the same day the owner chose to fix both findings in www/storage-core.js and to re-record the pinned hashes.",
+  "scope": {
+    "file": "www/storage-core.js",
+    "commit": "5756a2a",
+    "sha256": "5b6997f866e641b21dd3927ecae8d06e37f92192eab53c91f40c4bf8d5a8dfdd",
+    "bytes": 92444,
+    "change": "native save debounce 250 ms with 1.5 s cap; forced flush after the key is marked dirty; writes made during the first-load copy carried into the native store"
+  },
+  "knownOpenPoints": [
+    "One unexplained blocked boot (STORE_TIMEOUT) seen on the emulator after a 300 ms force-stop on the plain APK; not reproduced; cause unknown at the time of approval.",
+    "Nothing run on the Tab S7; F2 proven by unit test only.",
+    "The other eleven modules now use the 250 ms timer; emulator re-check pending."
+  ],
+  "recordedBy": "Claude Code agent. This is a transcription of a chat decision, not a signed attestation, and carries no GitHub identity or package hash.",
+  "signature": null,
+  "githubIdentity": null,
+  "packageHash": null
+}

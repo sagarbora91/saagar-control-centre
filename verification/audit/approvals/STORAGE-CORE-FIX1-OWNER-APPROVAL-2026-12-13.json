@@ -1,0 +1,20 @@
+{
+  "format": "SAAGAR_EXTERNAL_GATE_APPROVAL",
+  "schemaVersion": 1,
+  "gateId": "STORAGE-CORE-FIX1-FROZEN-FILE-CHANGE",
+  "decision": "owner approves Fix 1 (patient native start: 30 s hard limit, 45 s read stall) in www/storage-core.js and Fix 2 as planned, with the three batches",
+  "state": "approved-by-owner-in-chat",
+  "reviewer": { "displayName": "Sagar", "role": "Owner/Admin" },
+  "receivedAt": "2026-12-13",
+  "approvalEvidence": "owner words in chat, 2026-12-13: \"Yes approved\", in answer to \"Do you approve Fix 1 and Fix 2 as planned, with the 30 and 45 second limits and the three batches?\"",
+  "scope": {
+    "file": "www/storage-core.js",
+    "plan": "service-wave-3/PLAN-storage-fix-1-2.md, section Fix 1",
+    "change": "when plugin.status has not answered at the 6 s soft limit, show a notice and keep waiting; block with STORE_TIMEOUT only at 30 s after boot() started; per-read stall limit 15000 to 45000 ms",
+    "alsoChanged": "one test line tests/native-storage-large-record-upgrade.test.mjs (45000) and the pinned hashes forced by the storage-core.js change"
+  },
+  "recordedBy": "Claude Code agent. This is a transcription of a chat decision, not a signed attestation, and carries no GitHub identity or package hash.",
+  "signature": null,
+  "githubIdentity": null,
+  "packageHash": null
+}

@@ -1,51 +1,54 @@
 {
   "stock": {
-    "bytes": 245536,
-    "sha256": "0dea990fa89b10e7dfb48b14599f55a67468314b1bc92cc979c0c15f1b080a33"
+    "bytes": 200941,
+    "sha256": "959ea06ba8094ab95aa8e75d63699a0f89b72208cbe10946d0fb789307a1f15f"
   },
   "service": {
-    "bytes": 282924,
-    "sha256": "a4e972d884d35b06e6bbac9d71babdfb58b0410e835c9ad212ab5b3dc38b9e53"
+    "bytes": 265139,
+    "sha256": "8f926f4af58472184963eb977d2980b8fb5a99465e669a6b4c6641baf5bcb01b"
   },
   "qms": {
-    "bytes": 202450,
-    "sha256": "e64d421e302e99e7131918fb7384314a7b889085c5aaff5a499a52a9b98ccdba"
+    "bytes": 172318,
+    "sha256": "90d72c813cc13d7f5f4a54ca24c1b800e25aeee650cd0131293d86153f1f5cc5"
   },
   "dsr": {
-    "bytes": 217502,
-    "sha256": "4b3cd976db9e6d7b5953edf0be54a01c6d97f4ccd5c09abe90b5fed48975518b"
+    "bytes": 176762,
+    "sha256": "107f635bba6cc2f79bf12dcb3d7e5635844fae3a36a31961727dcad0353b014f"
   },
   "expense": {
-    "bytes": 210008,
-    "sha256": "39deb2df3d88e3761dbeb61c03b5c1f8b3b0a825f2389f1de3b783d54bbe7c8c"
+    "bytes": 217245,
+    "sha256": "6826c47db8b882a911cb877628f2de287e841ccd391a9448b156cf0eb556975c"
   },
   "grooming": {
-    "bytes": 130225,
-    "sha256": "0d97a7d11c2db19271250655e4587f438c30484ed7ed43e43780fe7d250b24b5"
+    "bytes": 92001,
+    "sha256": "c3036a7b8e080a4b79d8277b6872ae38d291026df4c6d59579918b8b4db38f55"
   },
   "cro_audit": {
-    "bytes": 182542,
-    "sha256": "ea563aa5a7b612faa67ea8cc22b0ffea120fc7d0af01933440cb9d22aa708024"
+    "bytes": 122907,
+    "sha256": "fd9817970098c92ad49179bdb78184a7a18d4e8e964b40cfc63f6194110a7c8d"
   },
   "payroll": {
-    "bytes": 310473,
-    "sha256": "86e4a39750b3dd752e09e0893d6488b6688bf4759816125e73ba80a0a8af1a11"
+    "bytes": 263111,
+    "sha256": "c7b3bd5e05ead12e7a274e29b01a5a069a83772a65e36a874a2b5756a639f6f2"
   },
   "leave": {
-    "bytes": 208686,
-    "sha256": "7d8add2ca865ddaa5989b572cab7563a4ab47e96913eb356dc4e8ba6f9df7b03"
+    "bytes": 170293,
+    "sha256": "a7349ca8a103449f1868aeb253a6c4fc09ca24e55796edcb5e3abb841e2ffcce"
   },
   "tax": {
-    "bytes": 272569,
-    "sha256": "490de0a58f2b7c9ec939bc21ce49f563f60f56c93da2486fb223326617c7a839"
+    "bytes": 209871,
+    "sha256": "a902e09392ddbd2f192844a53a7cea8abe847162681f227324694ca42eda3071"
   },
   "planning": {
-    "bytes": 48319,
-    "sha256": "dab8cb2ccb84d37f8e54156514a327c5cf22171d0dd14d66a0cd3a02b47a20be"
+    "bytes": 19754,
+    "sha256": "07bf88c1201b1266260337cbdb42feb5c4abf4552b1f36439af645b3910ec5d2"
+  },
+  "etp": {
+    "bytes": 143205,
+    "sha256": "b36d8b85ef4d40c9e0206e77feabf71cded53eccbc7f42ce81904146b70d20d8"
   },
   "_profile": {
     "uiMode": "mobile",
-    "injectionSourceSha256": "8a8eab7ee17cf1fa1d8d74675cf314cfb75a0f9fe600b1592d9e55cc9a6aa156",
     "offlineAssetsOnly": true,
     "allModulesExternal": true,
     "stageBIdentityRebound": true

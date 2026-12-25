@@ -1,0 +1,117 @@
+{
+ "file": "www/index.html",
+ "before": {
+  "bytes": 579823,
+  "sha256": "fb5377aefbae7c54a7bb520cdf04cebacbc3a586f78c65a25d3d21bb8119a444"
+ },
+ "after": {
+  "bytes": 580510,
+  "sha256": "193b90ed40abaabcba52efa4e75965c7ef6ad09940849f7ce20c279ac53553ff"
+ },
+ "edits": [
+  {
+   "now": "            <input id=\"restoreFile\" class=\"hidden\" type=\"file\" onchange=\"handleRestoreFile(this.files&&this.files[0]);this.value=''\" />",
+   "was": "            <input id=\"restoreFile\" class=\"hidden\" type=\"file\" accept=\"application/json,.json,.sccbak,application/vnd.saagar.backup+json\" onchange=\"handleRestoreFile(this.files&&this.files[0]);this.value=''\" />"
+  },
+  {
+   "now": "function appControlKeys(){ return [PROTECTED_MODULES_KEY,MODULE_PIN_POLICY_KEY,ADMIN_PIN_KEY,ADMIN_MODE_KEY,LAST_BACKUP_KEY,EXPORT_POLICY_KEY,EMP_MASTER_KEY,ORG_MASTER_KEY,ROLE_MASTER_KEY,ROLE_ACCESS_KEY,CURRENT_ROLE_KEY,CURRENT_STORE_KEY,MK_BRANDS,MK_VENDORS,MK_CUSTOMERS,CUST_MASTER_KEY,ACTIVITY_KEY,AUDIT_LOG_KEY,OWNER_NAME_KEY,OWNER_SETUP_KEY,STAFF_PIN_KEY,ACTIVE_STAFF_KEY,\"saagar_owner_name\",\"saagar_bridge_config\",\"saagar_lang\",ATTN_STATE_KEY,\"saagar_text_size\",STAFF_LOGIN_REQ_KEY,PIN_POLICY_KEY,LAUNCH_LOCK_KEY,\"saagar_legal_notice_events_v1\",\"saagar_legal_consent_events_v1\",\"saagar_legal_promo_suppression_v1\",\"saagar_legal_rights_register_v1\",\"saagar_legal_disclosure_register_v1\",\"saagar_legal_breach_register_v1\",\"saagar_legal_retention_log_v1\",\"saagar_legal_governance_v1\",\"saagar_c1_controls_v1\"]; }   /* Portable keys. LEG-01..10: legal evidence and suppression travel, so a migration cannot resurrect opted-out marketing. Never exported, device-local: EXPORT_REGISTER_KEY, OFFDEVICE_BACKUP_KEY, st_v2_pin_attempts_v1 (owner-signed 2026-07-17). st_v2_launch_lock: the gate re-ANDs hasAdminPin(), so a PIN-restore-blocked device fails open. PIN policy is clamped at read; staff PINs are import-blocked. SEC-DATA-02: saagar_bridge_config must stay here. */",
+   "was": "function appControlKeys(){ return [PROTECTED_MODULES_KEY,MODULE_PIN_POLICY_KEY,ADMIN_PIN_KEY,ADMIN_MODE_KEY,LAST_BACKUP_KEY,EXPORT_POLICY_KEY,EMP_MASTER_KEY,ORG_MASTER_KEY,ROLE_MASTER_KEY,ROLE_ACCESS_KEY,CURRENT_ROLE_KEY,CURRENT_STORE_KEY,MK_BRANDS,MK_VENDORS,MK_CUSTOMERS,CUST_MASTER_KEY,ACTIVITY_KEY,AUDIT_LOG_KEY,OWNER_NAME_KEY,OWNER_SETUP_KEY,STAFF_PIN_KEY,ACTIVE_STAFF_KEY,\"saagar_owner_name\",\"saagar_bridge_config\",\"saagar_lang\",ATTN_STATE_KEY,\"saagar_text_size\",STAFF_LOGIN_REQ_KEY,PIN_POLICY_KEY,LAUNCH_LOCK_KEY,\"saagar_legal_notice_events_v1\",\"saagar_legal_consent_events_v1\",\"saagar_legal_promo_suppression_v1\",\"saagar_legal_rights_register_v1\",\"saagar_legal_disclosure_register_v1\",\"saagar_legal_breach_register_v1\",\"saagar_legal_retention_log_v1\",\"saagar_legal_governance_v1\"]; }   /* R1 LEG-01..10: legal evidence and suppression are portable so a device migration cannot resurrect opted-out marketing. R0-W4: export policy is portable; EXPORT_REGISTER_KEY is permanent device-local evidence and is deliberately not exported. R0-W3 S4: OFFDEVICE_BACKUP_KEY is device-local evidence, never exported/imported. */   /* R0-W1 Slice D: st_v2_launch_lock exported+restored; effective gate re-ANDs hasAdminPin() at boot so a PIN-restore-blocked device fails open */   /* R0-W1 SEC-03: pin policy exported+restored (clamped at read); st_v2_pin_attempts_v1 DELIBERATELY absent — device-local, never exported (owner-signed rule-bend 2026-07-17) */   // R0-W1 SEC-02: saagar_staff_login_required_v1 policy (control fallthrough on restore; APP_RE saagar_ covers reset)   // Wave-13: device-pref/attention keys (saagar_lang P1-36, st_v5_attn_state_v1 P1-38, saagar_text_size P1-39) — restore re-validates each via its getter   // Wave6: export owner-setup marker + staff PINs (import-blocked) + active-staff for own-device continuity   // bug-hunt #3: CURRENT_ROLE_KEY added so the device role is exported/restored (was asymmetric with its two siblings); Wave 3: CUST_MASTER_KEY (derived customer identity index); Audit fix SEC-DATA-02: saagar_bridge_config (integration thresholds) so backup/restore stops silently dropping it while factory-reset wipes it"
+  },
+  {
+   "now": "  payload.manifest = migrationManifest(payload);\n  window.__stBackupPayload = payload;",
+   "was": "  payload.manifest = migrationManifest(payload);\n  window.__stBackupPayload = payload;\n  try{ auditLog('migration.export',{keys:Object.keys(payload.localStorage).length}); }catch(e){}"
+  },
+  {
+   "now": "}\n/* A blob link saves nothing on Android. The file is a .part until its size is right (ASCII: characters = bytes). */\nasync function saveBackupToDocuments(fname, sealed, directory='DOCUMENTS'){\n  const FS=fsPluginShell(), path=(directory==='CACHE'?'':'SaagarBCC-Backups/')+fname, step=4194304; let made=path+'.part';\n  const put=(how,i)=>FS[how]({path:made,data:sealed.slice(i,i+step),directory,encoding:'utf8',recursive:true});\n  const check=async()=>{ if((await FS.stat({path:made,directory})).size!==sealed.length) throw new Error('wrong file size'); };\n  try{\n    await put('writeFile',0);\n    for(let i=step;i<sealed.length;i+=step) await put('appendFile',i);\n    await check();\n    await FS.rename({from:made,to:path,directory,toDirectory:directory}); made=path;\n    await check(); return path;\n  }catch(e){\n    await FS.deleteFile({path:made,directory}).catch(()=>{}); throw e;\n  }\n}\nfunction trMsg(m){\n  const l=getLang(), i=window.SaagarI18n, own={   // not in app-i18n.js: OD-5\n    'Backup was NOT saved. Older backups are unchanged. Check the free space and try again.':{\n      mr:'बॅकअप सेव्ह झाला नाही. जुने बॅकअप तसेच आहेत. मोकळी जागा तपासा आणि पुन्हा प्रयत्न करा.',\n      hi:'बैकअप सेव नहीं हुआ. पुराने बैकअप वैसे ही हैं. खाली जगह जाँचें और फिर से कोशिश करें.'},\n    'WARNING: over 64 MB. Restore cannot open it.':{\n      mr:'सावधान: फाइल 64 MB पेक्षा मोठी आहे. ती पुनर्संचयित करता येणार नाही.',\n      hi:'चेतावनी: फ़ाइल 64 MB से बड़ी है. इसे पुनर्स्थापित नहीं किया जा सकेगा.'}}[m];\n  return own&&own[l]||(i?i.translate(m,l):m);\n}\n/* Restore refuses a file over 64 MB: such a file never counts as a backup. */\nfunction tooBig(sealed){ return sealed.length>67108864?trMsg('WARNING: over 64 MB. Restore cannot open it.'):''; }",
+   "was": "}"
+  },
+  {
+   "now": "  // §15 PHOTO BACKUP — photos join ONLY when storage-core owns the DB (flag ON). Never fall back to\n  // window.__SaagarPhoto: it is there even with the flag OFF.",
+   "was": "  // §15 PHOTO BACKUP — fold Filesystem-backed photos into the JSON bundle, but ONLY when storage-core\n  // owns the DB (flag ON ⇒ window.SaagarStore.enabled). When the flag is OFF, SaagarStore is absent so\n  // __photoApi is null → we NEVER call photo-store and the ORIGINAL synchronous download path runs,\n  // byte-identical to APK #43. [review fix: previously fell back to window.__SaagarPhoto — which\n  // photo-store ALWAYS stashes — so snapshot() ran and the download went async even with the flag OFF.]"
+  },
+  {
+   "now": "    // §evidence: watch photos (wsf|caseId) + compliance evidence (firmId|FY|itemId) from the SaagarEvidence\n    // IndexedDB: a list [{itemKey,name,type,addedAt,dataURL}]. None → no 'evidence' field.",
+   "was": "    // §evidence: watch photos (wsf|caseId) + compliance evidence (firmId|FY|itemId) live in the SaagarEvidence\n    // IndexedDB store — independent of storage-core, so they were in NO backup before. Ride along as a sibling\n    // list [{itemKey,name,type,addedAt,dataURL}]. Empty/absent → no 'evidence' field (byte-identical when no photos)."
+  },
+  {
+   "now": "      var __fname=`${payload.manifest?'SaagarCC_migration':'Saagar_Traders_Backup'}_${todayIso()}_${new Date().toTimeString().slice(0,8).replace(/:/g,'')}.sccbak`;",
+   "was": "      var __fname=`${payload.manifest ? `SaagarCC_migration_${todayIso()}` : `Saagar_Traders_Backup_${todayIso()}_${new Date().toTimeString().slice(0,8).replace(/:/g,'')}`}.sccbak`;"
+  },
+  {
+   "now": "      var __path;\n      try{\n        if(fsPluginShell()||(window.Capacitor&&window.Capacitor.isNativePlatform())) __path=await saveBackupToDocuments(__fname,__sealed);\n        else downloadText(__fname, __sealed, 'application/vnd.saagar.backup+json');\n      }catch(e){\n        window.__stBackupPayload=null; closeModal();\n        try{ window.SaagarExportControl.recordOutcome(__token,'failed'); }catch(_e){}\n        alert(trMsg('Backup was NOT saved. Older backups are unchanged. Check the free space and try again.')+'\\n\\n'+__fname+'\\n'+(e.message||e)); return;\n      }\n      const __big=tooBig(__sealed);\n      if(!__big) setLastBackup();\n      var __ale = {keys:Object.keys(payload.localStorage).length, scope:payload.scope, encrypted:true, file:__path, tooBig:!!__big};",
+   "was": "      setLastBackup();\n      var __ale = {keys:Object.keys(payload.localStorage).length, scope:payload.scope, encrypted:true};"
+  },
+  {
+   "now": "      try{ auditLog('backup.export', __ale); if(payload.manifest) auditLog('migration.export', __ale); }catch(e){}",
+   "was": "      auditLog('backup.export', __ale);\n      downloadText(__fname, __sealed, 'application/vnd.saagar.backup+json');"
+  },
+  {
+   "now": "      closeModal(); try{ renderHome(); }catch(e){}\n      const __m='Encrypted backup downloaded. Keep its recovery passphrase safe.';\n      if(__path) alert((__big||trMsg(__m))+'\\n\\nDocuments/'+__path);\n      else toast(__big||__m);",
+   "was": "      closeModal(); renderHome(); toast('Encrypted backup downloaded. Keep its recovery passphrase safe.');"
+  },
+  {
+   "now": "  // Evidence (IndexedDB) is engine-INDEPENDENT, so gather it in BOTH paths.",
+   "was": "  // Watch/compliance photos (IndexedDB SaagarEvidence) are engine-INDEPENDENT, so gather them in BOTH paths."
+  },
+  {
+   "now": "    // flag OFF: no photo-store / no QMS archive, but evidence (IndexedDB) still rides along.",
+   "was": "    // flag OFF: no photo-store / no QMS archive, but evidence (IndexedDB) still rides along. When there is no\n    // evidence the emitted JSON is byte-identical to before (no 'evidence' field); only the timing is async."
+  },
+  {
+   "now": "    return portableContainerText(payload,pass).then(async function(sealed){\n      const big=tooBig(sealed);\n      if(big) alert(big);",
+   "was": "    return portableContainerText(payload,pass).then(async function(sealed){"
+  },
+  {
+   "now": "        downloadText(fname,sealed,'application/vnd.saagar.backup+json'); if(!big) setLastBackup();",
+   "was": "        downloadText(fname,sealed,'application/vnd.saagar.backup+json'); setLastBackup();"
+  },
+  {
+   "now": "        closeModal(); toast(big||'Encrypted backup downloaded (Share to Drive works in the installed app)'); return null;",
+   "was": "        closeModal(); toast('Encrypted backup downloaded (Share to Drive works in the installed app)'); return null;"
+  },
+  {
+   "now": "      return saveBackupToDocuments(fname,sealed,'CACHE')   // in pieces: one big write crashes the app",
+   "was": "      const b64=(window.btoa?window.btoa(unescape(encodeURIComponent(sealed))):'');\n      return c.FS.writeFile({path:fname,data:b64,directory:'CACHE'})"
+  },
+  {
+   "now": "          }\n          if(big){\n            try{window.SaagarExportControl.recordOutcome(__exportToken,'shared');}catch(e){}\n            try{auditLog('backup.share.tooBig',{chars:sealed.length});}catch(e){}\n            closeModal(); toast(big); return;\n          }",
+   "was": "          }"
+  },
+  {
+   "now": "    if(k===EMP_MASTER_KEY) return {ok:Array.isArray(parsed)||(parsed&&Array.isArray(parsed.employees)),reason:'Employee master must be an array or {employees:[]}'};\n    if(k==='saagar_c1_controls_v1') return {ok:!!parsed&&[parsed,...Object.values(parsed)].every(v=>v&&typeof v==='object'&&!Array.isArray(v)),reason:'Control desk notes must be objects'};",
+   "was": "    if(k===EMP_MASTER_KEY) return {ok:Array.isArray(parsed)||(parsed&&Array.isArray(parsed.employees)),reason:'Employee master must be an array or {employees:[]}'};"
+  },
+  {
+   "now": "  if(owner==='grooming') return {ok:Array.isArray(parsed),reason:'Grooming day data must be an array'};\n  if(k==='payroll_fnf_v1') return {ok:Array.isArray(parsed),reason:'Settlements must be an array'};",
+   "was": "  if(owner==='grooming') return {ok:Array.isArray(parsed),reason:'Grooming day data must be an array'};"
+  },
+  {
+   "now": "    /* Leave also owns config keys (leavedesk_weekoff_v1 / _caps_v1 / _blackouts_v1 / _entitlements_v1): plain\n       objects without employees[]. Check employees[] on the main state only, or a restore silently drops them. */",
+   "was": "    /* Wave-12: leave owns SIBLING config keys (leavedesk_weekoff_v1 / _caps_v1 / _blackouts_v1 / _entitlements_v1)\n       that are plain objects and do NOT carry employees[]. The old single employees[] check rejected them on\n       restore — silently dropping weekly-off, per-store caps, blackout dates and entitlements on a\n       migration/new-device restore (and it already broke entitlements pre-Wave-12). Validate the PRIMARY state\n       on employees[], and every config sibling on being a plain object — mirrors the per-key service branch above. */"
+  },
+  {
+   "now": "  // §reset-safety: a real file, read back, BEFORE any data is touched; otherwise the reset is ABORTED.",
+   "was": "  // §reset-safety: the old code called exportBackup() here — which only OPENS the backup PREVIEW modal\n  // (exportBackup → exportBackupPreview; no file is ever written) — and then wiped anyway, so the promised\n  // safety backup never existed. Now the backup is written to a real file and VERIFIED by reading it back\n  // BEFORE any data is touched; if it cannot be written and verified, the reset is ABORTED with nothing deleted."
+  },
+  {
+   "now": "      alert('Factory reset ABORTED — the safety backup could not be written and verified:\\n\\n' + why + '\\n\\nNo data was deleted.');",
+   "was": "      alert('Factory reset ABORTED — the safety backup could not be written and verified:\\n\\n' + why + '\\n\\nNo data was deleted. Export a backup manually (Configuration → Data & Backup), then try again.');"
+  },
+  {
+   "now": "/* §reset-safety: the manual-backup payload plus EVERY key the reset will delete, written to\n   Documents/SaagarBCC-Backups/, then READ BACK and opened. Over 64 MB the reset stops. */",
+   "was": "/* §reset-safety: write the pre-reset backup to a durable file and verify it BEFORE the wipe.\n   Reuses the manual-backup payload (backupPayload) plus EVERY key the reset will delete (APP_RE can match\n   keys outside the whitelist), plus the same photo / QMS-archive / evidence riders as exportBackupConfirmed.\n   APK: written into the auto-backup folder (Documents/SaagarBCC-Backups/) via the Capacitor Filesystem,\n   then READ BACK and parsed to confirm it landed. Desktop preview (no Capacitor): downloadText fallback. */"
+  },
+  {
+   "now": "    return portableContainerText(payload,pass).then(async function(sealed){\n      if(tooBig(sealed)) return {ok:false,error:tooBig(sealed)};",
+   "was": "    return portableContainerText(payload,pass).then(async function(sealed){"
+  },
+  {
+   "now": "      var FS = fsPluginShell();",
+   "was": "      var FS = (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem) ? window.Capacitor.Plugins.Filesystem : null;"
+  },
+  {
+   "now": "      var path = 'pre-reset-' + todayIso() + '-' + new Date().toTimeString().slice(0,8).replace(/:/g,'') + '.sccbak';\n      // in pieces, and read back as a web file: one big call closes the app\n      return saveBackupToDocuments(path,sealed)\n        .then(function(p){ path=p; return FS.getUri({path:p,directory:'DOCUMENTS'}); })\n        .then(function(u){ return fetch(Capacitor.convertFileSrc(u.uri),{cache:'no-store'}); })\n        .then(function(r){ return r.text(); })\n        .then(function(text){\n          if(text!==sealed) throw new Error('read-back verification failed for Documents/'+path);",
+   "was": "      var path = 'SaagarBCC-Backups/pre-reset-' + todayIso() + '-' + new Date().toTimeString().slice(0,8).replace(/:/g,'') + '.sccbak';\n      return FS.writeFile({ path: path, data: sealed, directory: 'DOCUMENTS', encoding: 'utf8', recursive: true })\n        .then(function(){ return FS.readFile({ path: path, directory: 'DOCUMENTS', encoding: 'utf8' }); })\n        .then(function(rb){\n          var text = (rb && typeof rb.data==='string') ? rb.data : '';\n          if(text.length!==sealed.length) throw new Error('read-back size verification failed for Documents/'+path);"
+  }
+ ]
+}
